@@ -153,6 +153,7 @@ export function ReportModal({
 
               <ReceiptSection
                 hidden={!standalone && !isDaily}
+                sentWithReport={!standalone}
                 receipts={c.receipts}
                 onSend={c.sendReceipts}
                 onEdited={c.actions.markEdited}

@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { parseReceiptAmountYen, RECEIPT_IMAGE_MAX_BYTES, RECEIPT_MAX_IMAGES } from '@katahimo/shared';
+import {
+  classifyReceiptBusinessDate,
+  formatZonedDateTime,
+  parseReceiptAmountYen,
+  RECEIPT_IMAGE_MAX_BYTES,
+  RECEIPT_MAX_IMAGES,
+} from '@katahimo/shared';
 import {
   buildReceiptDedupeKey,
   buildReceiptNotificationText,
@@ -235,6 +241,7 @@ export async function uploadReceipts(
     customerName: string | null;
     registered: typeof stored;
     duplicates: typeof stored;
+    timeZone: string;
   };
   try {
     outcome = await deps.uow.run(
@@ -310,6 +317,7 @@ export async function uploadReceipts(
           customerName: customer?.displayName ?? customerNameText,
           registered,
           duplicates,
+          timeZone: (await r.tenant()).timezone,
         };
       },
       { actorId: actor.staffId },
@@ -321,11 +329,19 @@ export async function uploadReceipts(
   }
   await Promise.all(outcome.duplicates.map((c) => deps.storage.delete(c.storageKey).catch(() => undefined)));
 
+  // 通知の日付は登録した領収書日時(テナントのタイムゾーン)。今日から見て未来・1か月より前なら印を付ける
+  const now = currentTime(deps);
+  const today = zonedBusinessDate(now, outcome.timeZone);
+  const zonedMinutes = (at: Date) =>
+    formatZonedDateTime(at, outcome.timeZone).slice(0, 16).replaceAll('-', '/');
   const registeredImages = outcome.registered.map((c) => ({
     amount: normalizeText(c.img.amount == null ? '' : String(c.img.amount)),
     storeName: normalizeText(c.img.storeName),
     companyPaid: c.img.companyPaid === true,
+    receiptTimestamp: zonedMinutes(c.receiptedAt),
+    dateIssue: classifyReceiptBusinessDate(zonedBusinessDate(c.receiptedAt, outcome.timeZone), today),
   }));
+  const outOfRangeDateCount = registeredImages.filter((img) => img.dateIssue !== null).length;
   let message = `領収書を${registeredImages.length}件アップロードしました`;
   if (outcome.duplicates.length > 0) message += `（重複${outcome.duplicates.length}件は登録しませんでした）`;
   if (registeredImages.length > 0) {
@@ -336,12 +352,27 @@ export async function uploadReceipts(
       buildReceiptNotificationText({
         staffName: outcome.staffName,
         customerName: outcome.customerName,
-        receiptTimestamp: input.fallbackTimestamp,
+        sentAt: zonedMinutes(now),
         registeredImages,
         handoffText,
       }),
       actor.staffId,
     );
+  }
+  if (outOfRangeDateCount > 0) {
+    await deps.appLog.write({
+      tenantId,
+      level: 'WARN',
+      action: 'receipt.upload_date_out_of_range',
+      actorStaffId: actor.staffId,
+      targetStaffId: staffId === actor.staffId ? null : staffId,
+      details: {
+        uploadBatchId: uploadId,
+        futureCount: registeredImages.filter((img) => img.dateIssue === 'future').length,
+        tooOldCount: registeredImages.filter((img) => img.dateIssue === 'too_old').length,
+      },
+      ...actor.meta,
+    });
   }
   await deps.appLog.write({
     tenantId,

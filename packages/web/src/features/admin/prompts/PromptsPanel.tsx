@@ -34,7 +34,11 @@ function PromptEditor({
         <label htmlFor={id} className="font-bold text-gray-800 text-sm">
           {prompt.label}
         </label>
-        <span className="text-xs text-gray-600">{KIND_LABELS[prompt.kind]}</span>
+        <span className="text-xs text-gray-600">
+          {prompt.key === AI_PROMPT_KEYS.DAILY_REPORT_CUSTOMER_FOOTER
+            ? '保護者に送る文に付ける文'
+            : KIND_LABELS[prompt.kind]}
+        </span>
         {edited ? (
           <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
             未保存
@@ -49,6 +53,11 @@ function PromptEditor({
         <p className="text-xs text-gray-600">
           この型の差し込み({'{keywordTable}'}・{'{warmPhrases}'} など)に「②
           日報の言葉の表」から選んだ言葉が入ります。
+        </p>
+      ) : null}
+      {prompt.key === AI_PROMPT_KEYS.DAILY_REPORT_CUSTOMER_FOOTER ? (
+        <p className="text-xs text-gray-600">
+          AIが書いた「保護者に送る文」の最後(スタッフの苗字のあと)に自動で付けます。AIには渡しません。空にして保存すると何も付けません。
         </p>
       ) : null}
       <textarea

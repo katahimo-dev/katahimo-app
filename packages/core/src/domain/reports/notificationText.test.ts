@@ -76,16 +76,33 @@ describe('buildAccidentReportNotificationText', () => {
 });
 
 describe('buildReceiptNotificationText', () => {
-  it('GAS版uploadReceiptsOnlyのlwMsg組み立てと同じ', () => {
+  const img = (amount: string, storeName: string, extra: Partial<{ companyPaid: boolean }> = {}) => ({
+    amount,
+    storeName,
+    companyPaid: extra.companyPaid ?? false,
+    receiptTimestamp: '2026/08/28 12:00',
+    dateIssue: null,
+  });
+
+  it('GAS版uploadReceiptsOnlyのlwMsg組み立て(Ver. 1.1.52)と同じ。日付は領収書ごとの日時、送った日時は別の行', () => {
     const text = buildReceiptNotificationText({
       staffName: '鈴木',
       customerName: '佐藤様',
-      receiptTimestamp: '2026/08/28 12:00:00',
-      registeredImages: [{ amount: '1000', storeName: 'コンビニ', companyPaid: false }],
+      sentAt: '2026/08/29 09:30',
+      registeredImages: [img('1000', 'コンビニ')],
       handoffText: '  よろしく  ',
     });
     expect(text).toBe(
-      '【領収書登録】\n担当: 鈴木\n顧客名: 佐藤様\n日付: 2026/08/28\n名称: コンビニ / 金額: 1000円\n\n申し送り:\nよろしく',
+      [
+        '【領収書登録】',
+        '担当: 鈴木',
+        '顧客名: 佐藤様',
+        '送信日時: 2026/08/29 09:30',
+        '日付: 2026/08/28 12:00 / 名称: コンビニ / 金額: 1000円',
+        '',
+        '申し送り:',
+        'よろしく',
+      ].join('\n'),
     );
   });
 
@@ -93,26 +110,62 @@ describe('buildReceiptNotificationText', () => {
     const text = buildReceiptNotificationText({
       staffName: '鈴木',
       customerName: null,
-      receiptTimestamp: '2026/08/28 12:00:00',
-      registeredImages: [{ amount: '', storeName: '', companyPaid: false }],
+      sentAt: '2026/08/28 12:05',
+      registeredImages: [img('', '')],
       handoffText: '',
     });
-    expect(text).toBe('【領収書登録】\n担当: 鈴木\n日付: 2026/08/28\n名称: 未入力 / 金額: 未入力');
+    expect(text).toBe(
+      [
+        '【領収書登録】',
+        '担当: 鈴木',
+        '送信日時: 2026/08/28 12:05',
+        '日付: 2026/08/28 12:00 / 名称: 未入力 / 金額: 未入力',
+      ].join('\n'),
+    );
   });
 
   it('会社負担の画像は行の末尾にそう書く', () => {
     const text = buildReceiptNotificationText({
       staffName: '鈴木',
       customerName: '佐藤様',
-      receiptTimestamp: '2026/08/28 12:00:00',
+      sentAt: '2026/08/28 12:05',
+      registeredImages: [img('1000', 'コンビニ'), img('600', '駐車場', { companyPaid: true })],
+      handoffText: '',
+    });
+    expect(text).toBe(
+      [
+        '【領収書登録】',
+        '担当: 鈴木',
+        '顧客名: 佐藤様',
+        '送信日時: 2026/08/28 12:05',
+        '日付: 2026/08/28 12:00 / 名称: コンビニ / 金額: 1000円',
+        '日付: 2026/08/28 12:00 / 名称: 駐車場 / 金額: 600円 / 会社負担(お客様に請求しない)',
+      ].join('\n'),
+    );
+  });
+
+  it('未来・1か月より前の日付には印と件数の注意書きを付ける', () => {
+    const text = buildReceiptNotificationText({
+      staffName: '鈴木',
+      customerName: null,
+      sentAt: '2026/11/24 10:00',
       registeredImages: [
-        { amount: '1000', storeName: 'コンビニ', companyPaid: false },
-        { amount: '600', storeName: '駐車場', companyPaid: true },
+        { ...img('500', '駐車場'), receiptTimestamp: '2015/11/20 12:30', dateIssue: 'too_old' },
+        { ...img('300', 'コンビニ'), receiptTimestamp: '2026/11/24 09:00' },
+        { ...img('200', '薬局'), receiptTimestamp: '2026/12/01 10:00', dateIssue: 'future' },
       ],
       handoffText: '',
     });
     expect(text).toBe(
-      '【領収書登録】\n担当: 鈴木\n顧客名: 佐藤様\n日付: 2026/08/28\n名称: コンビニ / 金額: 1000円\n名称: 駐車場 / 金額: 600円 / 会社負担(お客様に請求しない)',
+      [
+        '【領収書登録】',
+        '担当: 鈴木',
+        '送信日時: 2026/11/24 10:00',
+        '⚠ 1か月より前か未来の日付の領収書が2件あります。日付を確認してください',
+        '日付: 2015/11/20 12:30 ⚠1か月より前の日付 / 名称: 駐車場 / 金額: 500円',
+        '日付: 2026/11/24 09:00 / 名称: コンビニ / 金額: 300円',
+        '日付: 2026/12/01 10:00 ⚠未来の日付 / 名称: 薬局 / 金額: 200円',
+      ].join('\n'),
     );
   });
 });
@@ -187,8 +240,16 @@ describe('Google Chat の書式の差し込み(<users/all>・<url|文字>)を防
       buildReceiptNotificationText({
         staffName: hostile,
         customerName: hostile,
-        receiptTimestamp: '2026/09/10 12:00:00',
-        registeredImages: [{ amount: hostile, storeName: hostile, companyPaid: false }],
+        sentAt: '2026/09/10 12:05',
+        registeredImages: [
+          {
+            amount: hostile,
+            storeName: hostile,
+            companyPaid: false,
+            receiptTimestamp: '2026/09/10 12:00',
+            dateIssue: null,
+          },
+        ],
         handoffText: hostile,
       }),
       buildReceiptCancelNotificationText({

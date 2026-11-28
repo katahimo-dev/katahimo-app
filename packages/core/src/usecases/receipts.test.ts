@@ -99,6 +99,37 @@ describe('uploadReceipts', () => {
     ]);
   });
 
+  it('通知の日付は領収書ごとの日時。未来・1か月より前の日付には印を付け、WARN を残す(登録は断らない)', async () => {
+    // 今日は 2026-09-25(JST)。1か月前の同じ日は 2026-08-25
+    const result = await uploadReceipts(
+      ctx.deps,
+      staff,
+      input({
+        images: [
+          { data: JPEG, amount: '100', storeName: '年違い', receiptDate: '2015/09/20 12:30' },
+          { data: JPEG, amount: '200', storeName: '範囲内', receiptDate: '2026/08/25 08:00' },
+          { data: JPEG, amount: '300', storeName: '未来', receiptDate: '2026/09/26 09:00' },
+        ],
+      }),
+    );
+    expect(result.uploadedCount).toBe(3);
+    const text = ctx.notifier.notifications[0]?.text ?? '';
+    expect(text).toContain('送信日時: 2026/09/25 12:00');
+    expect(text).toContain('⚠ 1か月より前か未来の日付の領収書が2件あります');
+    expect(text).toContain('日付: 2015/09/20 12:30 ⚠1か月より前の日付 / 名称: 年違い / 金額: 100円');
+    expect(text).toContain('日付: 2026/08/25 08:00 / 名称: 範囲内 / 金額: 200円');
+    expect(text).toContain('日付: 2026/09/26 09:00 ⚠未来の日付 / 名称: 未来 / 金額: 300円');
+    expect(ctx.appLog.byAction('receipt.upload_date_out_of_range')).toMatchObject([
+      { level: 'WARN', details: { futureCount: 1, tooOldCount: 1 } },
+    ]);
+  });
+
+  it('日付がどれも範囲内なら注意書きも WARN も出さない', async () => {
+    await uploadReceipts(ctx.deps, staff, input());
+    expect(ctx.notifier.notifications[0]?.text).not.toContain('⚠');
+    expect(ctx.appLog.byAction('receipt.upload_date_out_of_range')).toHaveLength(0);
+  });
+
   it('一般スタッフが他人の名義を指定しても本人の名義になる', async () => {
     await uploadReceipts(ctx.deps, staff, input({ requestedStaffId: other.staffId }));
     expect(ctx.data().receipts.every((r) => r.staffId === staff.staffId)).toBe(true);

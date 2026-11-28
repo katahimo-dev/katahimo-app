@@ -130,6 +130,38 @@ describe('AIプロンプト・UI設定', () => {
     );
   });
 
+  it('保護者に送る文の定型文: 既定はアンケートのお願い。空で保存すると「付けない」、null か既定値と同じ文で既定値に戻る', async () => {
+    const FOOTER = AI_PROMPT_KEYS.DAILY_REPORT_CUSTOMER_FOOTER;
+    const defaultBody = findAiPromptDefinition(FOOTER)?.defaultBody ?? '';
+    expect(defaultBody).toContain('https://cutest.biz/fs-survey/');
+    expect((await getUiConfig({ uow }, tenantId)).customerReportFooter).toBe(defaultBody);
+    const save = (body: string | null) =>
+      updateAiPrompts({ uow, appLog }, { tenantId, staffId: ADMIN, prompts: [{ key: FOOTER, body }] });
+
+    await save('独自の定型文');
+    expect((await getUiConfig({ uow }, tenantId)).customerReportFooter).toBe('独自の定型文');
+
+    // 空(空白だけも)= 付けない。既定値には戻さない
+    await save('  ');
+    expect((await getUiConfig({ uow }, tenantId)).customerReportFooter).toBe('');
+    expect((await listAiPromptsForAdmin({ uow }, tenantId)).find((p) => p.key === FOOTER)).toMatchObject({
+      body: '',
+      customized: true,
+    });
+    expect((await getUiConfig({ uow }, otherTenantId)).customerReportFooter).toBe(defaultBody);
+
+    // 既定値と同じ文(画面の「既定に戻す」)で既定値に戻る
+    await save(defaultBody);
+    expect((await getUiConfig({ uow }, tenantId)).customerReportFooter).toBe(defaultBody);
+    expect((await listAiPromptsForAdmin({ uow }, tenantId)).find((p) => p.key === FOOTER)).toMatchObject({
+      customized: false,
+    });
+
+    await save('');
+    await save(null);
+    expect((await getUiConfig({ uow }, tenantId)).customerReportFooter).toBe(defaultBody);
+  });
+
   it('未知のkeyが含まれていれば何も更新しない', async () => {
     const result = await updateAiPrompts(
       { uow, appLog },

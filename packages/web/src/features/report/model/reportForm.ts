@@ -250,6 +250,14 @@ export function appendStaffSurname(customerText: string, staffName: string): str
   return surname !== undefined ? `${customerText}\n\n${surname}` : customerText;
 }
 
+/**
+ * 保護者に送る文の最後(苗字のあと)に、管理者が設定した定型文(アンケートのお願い等)を付ける
+ * (GAS版 Ver. 1.1.52 onReportGenerated)。定型文が空なら何も付けない。
+ */
+export function appendCustomerFooter(customerText: string, footer: string): string {
+  return footer.trim() ? `${customerText}\n\n${footer}` : customerText;
+}
+
 /** 生成の結果が「失敗」(APIキー未設定・APIエラー)か */
 export function isDailyDraftApiError(warnings: readonly string[]): boolean {
   return warnings.some((w) => w === 'API Error' || w === 'API Key Missing');

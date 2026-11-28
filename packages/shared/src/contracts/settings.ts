@@ -62,7 +62,9 @@ export const aiPromptListResponseSchema = z.object({ prompts: z.array(aiPromptVi
 
 /**
  * PUT /api/settings/admin/prompts
- * bodyにnull(または空文字)を渡すとテナントの上書きを削除し既定値に戻す。revision(GET で読んだ版)を渡すと、
+ * bodyにnull(または空文字)を渡すとテナントの上書きを削除し既定値に戻す。ただし空の本文を保存できる key
+ * (定義の allowEmpty。daily_report.customer_footer)は空文字を「使わない」として保存し、null か既定値と同じ本文で
+ * 既定値に戻す。revision(GET で読んだ版)を渡すと、
  * その後に他の管理者が保存していれば何も変えずに 409 conflict にする。
  */
 export const updateAiPromptsRequestSchema = z.object({

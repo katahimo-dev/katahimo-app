@@ -1,4 +1,4 @@
-import type { DailyReportAiInfo } from '@katahimo/shared';
+import type { DailyReportAiInfo, UiConfigResponse } from '@katahimo/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -37,6 +37,7 @@ import {
 import {
   type AccidentFields,
   type AccidentType,
+  appendCustomerFooter,
   appendStaffSurname,
   createInitialForm,
   isDailyDraftApiError,
@@ -46,7 +47,7 @@ import {
   reportFormReducer,
 } from '../model/reportForm';
 import type { ReportSession } from '../types';
-import { useReceipts } from './useReceipts';
+import { type PreparedReceiptSend, type ReceiptSendContext, useReceipts } from './useReceipts';
 
 /**
  * AI生成・保存の見張り時間。保存はこれを過ぎたらボタンを押せる状態に戻して知らせる。AI生成は1つのモデルへの
@@ -78,12 +79,16 @@ export interface AiProgress {
   notice: string | null;
 }
 
+/** 保護者に送る文の定型文(画面設定をまだ一度も読めていなければ ok: false。生成は止めない) */
+type CustomerFooterLoad = { ok: true; text: string } | { ok: false };
+
 /**
  * 1つのモデルでの生成の結果(日報・事故報告で同じ形にして、同じ切り替えの手順で扱う)。
- * 書けたら ok と、結果を画面に入れる処理(ボタンを元に戻してから呼ぶ)。書けなければ理由と、次のモデルで試す意味があるか。
+ * 書けたら ok と、結果を画面に入れる処理(ボタンを元に戻してから呼ぶ。日報には定型文を渡す)。書けなければ理由と、
+ * 次のモデルで試す意味があるか。
  */
 type ModelGeneration =
-  | { ok: true; model: string | null; show: () => void }
+  | { ok: true; model: string | null; show: (footer: CustomerFooterLoad | null) => void }
   | { ok: false; model: string | null; reason: string; retryable: boolean };
 
 interface GenerationRun {
@@ -444,6 +449,16 @@ export function useReportController(session: ReportSession | null) {
     scrollTo(mode === 'daily' ? 'warnings' : 'accidentResult');
   };
 
+  /**
+   * 保護者に送る文の定型文(画面設定 GET /api/ui-config の customerReportFooter)。結果を入れる時点で手元にある
+   * 最新の値を使う(生成を始めたときに裏で読み直させるので、管理者が変えた文は次の生成から使われる)。
+   * まだ一度も読めていなければ ok: false。
+   */
+  const currentCustomerFooter = (): CustomerFooterLoad => {
+    const config = queryClient.getQueryData<UiConfigResponse>(queryKeys.uiConfig);
+    return config ? { ok: true, text: config.customerReportFooter } : { ok: false };
+  };
+
   const generate = async () => {
     const f = formRef.current;
     if (!f.memo.trim()) {
@@ -502,7 +517,7 @@ export function useReportController(session: ReportSession | null) {
       return {
         ok: true,
         model: ai.model,
-        show: () => {
+        show: (footer) => {
           const warnings = draft.warnings.length > 0 ? draft.warnings.join(', ') : null;
           if (warnings !== null) {
             // GAS版は結果欄を出す前に、足りない情報の知らせまでスクロールしていた。同じ位置で止まるよう、
@@ -513,12 +528,20 @@ export function useReportController(session: ReportSession | null) {
           // 足りない情報が無いときはスクロールしない(GAS版は結果欄を出す前に結果欄へのスクロールを
           // 呼んでいたため、実際には動いていなかった。同じ見え方にする)
           rememberAiInfo(ai);
+          // 苗字のあとに、管理者が設定した定型文(アンケートのお願い等)を付ける
+          const withSurname = appendStaffSurname(draft.customer, user.name);
           apply({
             type: 'dailyGenerated',
             internal: draft.internal,
-            customer: appendStaffSurname(draft.customer, user.name),
+            customer: footer?.ok ? appendCustomerFooter(withSurname, footer.text) : withSurname,
             warnings,
           });
+          if (footer && !footer.ok) {
+            showToast(
+              '保護者に送る文の最後に付ける定型文を読み込めませんでした。必要なら手で書き足してください',
+              true,
+            );
+          }
           saveSnapshot('daily');
         },
       };
@@ -569,6 +592,8 @@ export function useReportController(session: ReportSession | null) {
       }
       const generateWith = (model: string | undefined, signal: AbortSignal) =>
         f.mode === 'daily' && target ? generateDaily(target, model, signal) : generateAccident(model, signal);
+      // 保護者に送る文の定型文は、AIが書いているあいだに裏で読み直しておく(管理者が変えた文を使うため。待たない)
+      if (f.mode === 'daily') void queryClient.invalidateQueries({ queryKey: queryKeys.uiConfig });
       // 試すモデルの順番(Flash 系 → Flash-Lite 系。日報・事故報告で同じ)。読めなければモデルを指定せずに1回だけ試す
       const listed = await runAttempt(run, (signal) => reportsApi.generateModels(signal));
       if (stale()) return;
@@ -619,7 +644,7 @@ export function useReportController(session: ReportSession | null) {
         // GAS版と同じく、まずボタンを元に戻して(すぐ描画して)から結果を入れる
         // (結果へのスクロールの位置が、下のボタンの高さで変わるため)
         flushSync(finish);
-        result.show();
+        result.show(f.mode === 'daily' ? currentCustomerFooter() : null);
         if (tried.length > 0) showToast(`${result.model ?? label} で書きました`);
         return;
       }
@@ -637,13 +662,22 @@ export function useReportController(session: ReportSession | null) {
   };
 
   // ── 保存(GAS版 saveReport / executeSave) ──
-  const executeSave = async (reportId: string | null) => {
+  /**
+   * 日報を保存する。receiptSend があれば(日報に領収書の写真が付いていれば)、日報を保存できたあとに続けて送る
+   * (日報と領収書はそれぞれの Google Chat に知らせる)。日報を保存できなければ領収書も送らない。
+   */
+  const executeSave = async (reportId: string | null, receiptSend: PreparedReceiptSend | null) => {
     const target = customerRef.current;
     if (!target) {
+      if (receiptSend) receipts.release(receiptSend);
       showToast('お客様の情報が見つかりません', true);
       return;
     }
-    if (savingRef.current !== null) return;
+    if (savingRef.current !== null) {
+      if (receiptSend) receipts.release(receiptSend);
+      return;
+    }
+    let pendingReceipts = receiptSend;
     const f = formRef.current;
     const mode = f.mode;
     const startedAt = Date.now();
@@ -709,16 +743,25 @@ export function useReportController(session: ReportSession | null) {
         savedId = res.report.id;
       }
       pushRecentCustomer(target.id, storageScope);
-      showToast(message);
+      // 領収書も送るときは、送り終わってから日報の保存と1つの知らせにまとめて出す
+      if (!pendingReceipts) showToast(message);
       // 管理タブの報告一覧は開いたまま隠れて残るため、保存したばかりの報告が出るように読み直させる
       void queryClient.invalidateQueries({ queryKey: queryKeys.reports.all });
       // 待つ間にダイアログを開き直していたら(別のお客様かもしれない)、いまの入力の「保存しました」・
       // 上書き用の報告ID・書きかけの退避には触らない(次の保存が前のお客様の報告を上書きしないように)
-      if (requestNonce !== nonceRef.current) return;
-      apply({ type: 'saved', mode, reportId: savedId });
-      // 保存できたので、書きかけの退避は要らない
-      clearPendingDraft(storageScope);
+      if (requestNonce === nonceRef.current) {
+        apply({ type: 'saved', mode, reportId: savedId });
+        // 保存できたので、書きかけの退避は要らない
+        clearPendingDraft(storageScope);
+      }
+      if (pendingReceipts) {
+        const sending = pendingReceipts;
+        pendingReceipts = null;
+        await receipts.submit(sending, { reportMessage: message });
+      }
     } catch (e) {
+      // 日報を保存できなかったので、領収書も送らない(写真は残るので、もう一度保存すれば一緒に送る)
+      if (pendingReceipts) receipts.release(pendingReceipts);
       showErrorToast(e);
     } finally {
       clearTimeout(watchdog);
@@ -737,7 +780,13 @@ export function useReportController(session: ReportSession | null) {
       const ok = await confirm({ title: OVERWRITE_CONFIRM_TITLE, confirmLabel: '書きかえる' });
       if (!ok) return;
     }
-    await executeSave(reportId);
+    // 日報に領収書の写真が付いていれば、日報と一緒に送る(送る前の確かめで止まったら日報も保存しない)
+    let receiptSend: PreparedReceiptSend | null = null;
+    if (formRef.current.mode === 'daily' && receipts.images.length > 0) {
+      receiptSend = receipts.prepare(receiptSendContext(formRef.current));
+      if (!receiptSend) return;
+    }
+    await executeSave(reportId, receiptSend);
   };
 
   // ── 訪問終わりました(GAS版 confirmVisitComplete / sendVisitComplete) ──
@@ -782,19 +831,23 @@ export function useReportController(session: ReportSession | null) {
     standaloneFallbackRef.current ??= receiptFallbackTimestamp(true, f);
     return standaloneFallbackRef.current;
   };
-  const sendReceipts = () => {
-    const f = formRef.current;
+  /** 領収書を送るときの担当・お客様・既定の日時(「この領収書を送る」と日報の保存で同じ値) */
+  function receiptSendContext(f: { reportDate: string; start: ClockTime }): ReceiptSendContext {
     const target = customerRef.current;
-    if (target && f.mode !== 'daily') {
-      showToast('領収書は「📝 今日の日報」から送ってください', true);
-      return;
-    }
-    void receipts.send({
+    return {
       staffName: user.name,
       customerId: target?.id ?? null,
       customerName: target ? target.name : unregisteredName.trim(),
       fallbackTimestamp: fallbackTimestampForSend(f),
-    });
+    };
+  }
+  const sendReceipts = () => {
+    const f = formRef.current;
+    if (customerRef.current && f.mode !== 'daily') {
+      showToast('領収書は「📝 今日の日報」から送ってください', true);
+      return;
+    }
+    void receipts.send(receiptSendContext(f));
   };
 
   return {

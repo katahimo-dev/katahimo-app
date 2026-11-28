@@ -16,6 +16,9 @@ function controller(images: ReceiptImage[]): ReceiptsController {
     removeImage: vi.fn(),
     updateImage: vi.fn(),
     setCompanyPaid: vi.fn(),
+    prepare: vi.fn(() => null),
+    submit: vi.fn(async () => true),
+    release: vi.fn(),
     send: vi.fn(async () => {}),
   };
 }
@@ -26,6 +29,7 @@ const image = (id: number, companyPaid: boolean): ReceiptImage => ({
   amount: '500',
   storeName: '駐車場',
   receiptDate: '2026-09-25T10:00',
+  dateNotice: null,
   companyPaid,
   loading: false,
 });

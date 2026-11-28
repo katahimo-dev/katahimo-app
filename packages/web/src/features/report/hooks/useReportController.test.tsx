@@ -2,12 +2,20 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { customersApi } from '../../../api/customers';
 import { queryKeys } from '../../../api/queryKeys';
+import { receiptsApi } from '../../../api/receipts';
 import { reportsApi } from '../../../api/reports';
 import { STORAGE_KEYS, userStorageKey } from '../../../lib/storage';
 import { createTestQueryClient, createWrapper, deferred, TEST_USER } from '../../../test/providers';
 import { toastStore } from '../../../ui/toast/toastStore';
+import { resizeImageFile } from '../model/receiptImage';
 import type { ReportSession } from '../types';
 import { useReportController } from './useReportController';
+
+vi.mock('../../../api/receipts', () => ({ receiptsApi: { ocr: vi.fn(), upload: vi.fn() } }));
+vi.mock('../model/receiptImage', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../model/receiptImage')>();
+  return { ...original, resizeImageFile: vi.fn() };
+});
 
 vi.mock('../../../api/reports', () => ({
   reportsApi: {
@@ -251,6 +259,117 @@ describe('useReportController', () => {
     expect(localStorage.getItem(DRAFT_KEY)).not.toBeNull();
   });
 
+  describe('日報に付けた領収書(日報の保存で一緒に送る)', () => {
+    type UploadResult = Awaited<ReturnType<typeof receiptsApi.upload>>;
+    const uploaded = (count: number): UploadResult =>
+      ({
+        success: true,
+        message: `領収書を${count}件アップロードしました`,
+        uploadedCount: count,
+        duplicateCount: 0,
+        duplicates: [],
+      }) as unknown as UploadResult;
+
+    /** 写真を1枚足して、読み取り(金額・お店の名前)が終わるまで待つ */
+    async function addReceipt(
+      result: { current: ReturnType<typeof useReportController> },
+      storeName: string,
+    ) {
+      vi.mocked(receiptsApi.ocr).mockResolvedValueOnce({
+        result: { amount: 500, storeName, receiptDate: '' },
+      } as never);
+      await act(async () => {
+        await result.current.receipts.addFiles([new File(['x'], `${storeName}.jpg`, { type: 'image/jpeg' })]);
+      });
+      await waitFor(() => expect(result.current.receipts.images[0]?.loading).toBe(false));
+    }
+
+    beforeEach(() => {
+      vi.mocked(resizeImageFile).mockImplementation(
+        async (f) => `data:image/jpeg;base64,${(f as File).name}`,
+      );
+    });
+
+    it('写真があれば日報を保存したあとに領収書も送り、知らせを1つにまとめる', async () => {
+      const { result } = renderController(sessionFor('c1', 1));
+      act(() => result.current.actions.setMemo('メモ'));
+      await addReceipt(result, '駐車場A');
+
+      saveDaily.mockResolvedValueOnce(savedReport('r1', 'c1'));
+      vi.mocked(receiptsApi.upload).mockResolvedValueOnce(uploaded(1));
+      await act(async () => {
+        result.current.save();
+      });
+      await waitFor(() => expect(result.current.receipts.images).toHaveLength(0));
+      expect(saveDaily).toHaveBeenCalledTimes(1);
+      expect(receiptsApi.upload).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customerId: 'c1',
+          images: [expect.objectContaining({ amount: '500', storeName: '駐車場A' })],
+        }),
+      );
+      // 日報を保存してから送る
+      expect(saveDaily.mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(receiptsApi.upload).mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(result.current.form.saved.daily.reportId).toBe('r1');
+      expect(toastStore.getState()).toMatchObject({
+        message: '保存しました。領収書を1件アップロードしました',
+        isError: false,
+      });
+      expect(result.current.receipts.sending).toBe(false);
+    });
+
+    it('日報を保存できなければ領収書は送らず、写真を残す', async () => {
+      const { result } = renderController(sessionFor('c1', 1));
+      act(() => result.current.actions.setMemo('メモ'));
+      await addReceipt(result, '駐車場B');
+
+      saveDaily.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => {
+        result.current.save();
+      });
+      await waitFor(() => expect(toastStore.getState()).toMatchObject({ visible: true, isError: true }));
+      expect(receiptsApi.upload).not.toHaveBeenCalled();
+      expect(result.current.receipts.images).toHaveLength(1);
+      // もう一度保存・「この領収書を送る」ができる状態に戻す
+      expect(result.current.receipts.sending).toBe(false);
+    });
+
+    it('領収書を送れなくても日報は保存済みにし、写真を残して送り直しを案内する', async () => {
+      const { result } = renderController(sessionFor('c1', 1));
+      act(() => result.current.actions.setMemo('メモ'));
+      await addReceipt(result, '駐車場C');
+
+      saveDaily.mockResolvedValueOnce(savedReport('r1', 'c1'));
+      vi.mocked(receiptsApi.upload).mockRejectedValueOnce(new Error('offline'));
+      await act(async () => {
+        result.current.save();
+      });
+      await waitFor(() => expect(result.current.savingSince).toBeNull());
+      expect(result.current.form.saved.daily.reportId).toBe('r1');
+      expect(result.current.receipts.images).toHaveLength(1);
+      expect(result.current.receipts.sending).toBe(false);
+      expect(toastStore.getState()).toMatchObject({ isError: true });
+      expect(toastStore.getState().message).toContain('保存しました。領収書は送れませんでした');
+    });
+
+    it('写真の読み取り中なら日報も保存しない', async () => {
+      const { result } = renderController(sessionFor('c1', 1));
+      act(() => result.current.actions.setMemo('メモ'));
+      vi.mocked(receiptsApi.ocr).mockImplementationOnce(() => new Promise(() => undefined));
+      await act(async () => {
+        await result.current.receipts.addFiles([new File(['x'], 'd.jpg', { type: 'image/jpeg' })]);
+      });
+
+      await act(async () => {
+        result.current.save();
+      });
+      expect(saveDaily).not.toHaveBeenCalled();
+      expect(toastStore.getState().message).toContain('読み取っています');
+    });
+  });
+
   describe('日報AI(対象のお子様・PSI・家庭の★)', () => {
     const profile = (educationLevel: number | null, rowVersion: number | null) => ({
       profile: { customerId: 'c1', educationLevel, rowVersion, updatedAt: null, updatedByName: null },
@@ -370,6 +489,28 @@ describe('useReportController', () => {
       act(() => rendered.result.current.actions.setMemo('公園で外遊び'));
       return rendered;
     }
+
+    it('保護者に送る文は 苗字 → 管理者が設定した定型文 の順に最後へ付ける(画面設定が読めていなければ付けずに知らせる)', async () => {
+      vi.mocked(reportsApi.generateModels).mockResolvedValue({ models: ['gemini-2.5-flash'] });
+      generateDaily.mockResolvedValue(ok('gemini-2.5-flash'));
+      const queryClient = createTestQueryClient();
+      queryClient.setQueryData(queryKeys.uiConfig, { customerReportFooter: '＝＝＝＝\nアンケートのお願い' });
+      const { result } = renderHook(({ session }) => useReportController(session), {
+        initialProps: { session: sessionFor('c1', 1) as ReportSession | null },
+        wrapper: createWrapper({ queryClient }),
+      });
+      act(() => result.current.actions.setMemo('公園で外遊び'));
+      await generateNow(result);
+      const surname = TEST_USER.name.split(/[\s　]+/)[0];
+      expect(result.current.form.customerText).toBe(`保護者へ\n\n${surname}\n\n＝＝＝＝\nアンケートのお願い`);
+
+      // 画面設定が一度も読めていない(定型文が分からない)ときは付けずに知らせる
+      const second = await openWithMemo();
+      await generateNow(second.result);
+      expect(second.result.current.form.customerText).toBe(`保護者へ\n\n${surname}`);
+      expect(toastStore.getState()).toMatchObject({ isError: true });
+      expect(toastStore.getState().message).toContain('定型文を読み込めませんでした');
+    });
 
     it('API エラーなら次のモデル(Flash → Flash-Lite の順)を指定して試し直し、書けたモデルの結果を入れる', async () => {
       vi.mocked(reportsApi.generateModels).mockResolvedValue({

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appendCustomerFooter,
   appendStaffSurname,
   createInitialForm,
   generateButtonLabel,
@@ -110,6 +111,18 @@ describe('appendStaffSurname(保護者に送る文の最後に苗字)', () => {
   });
   it('名前が無ければそのまま', () => {
     expect(appendStaffSurname('文', '')).toBe('文');
+  });
+});
+
+describe('appendCustomerFooter(苗字のあとに管理者が設定した定型文)', () => {
+  it('空行を1つ挟んで最後に付ける', () => {
+    expect(appendCustomerFooter('文\n\n佐藤', '＝＝＝＝\nアンケート')).toBe(
+      '文\n\n佐藤\n\n＝＝＝＝\nアンケート',
+    );
+  });
+  it('定型文が空(空白だけも)なら付けない', () => {
+    expect(appendCustomerFooter('文', '')).toBe('文');
+    expect(appendCustomerFooter('文', ' \n ')).toBe('文');
   });
 });
 

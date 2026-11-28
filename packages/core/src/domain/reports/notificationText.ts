@@ -1,3 +1,4 @@
+import { RECEIPT_DATE_ISSUE_LABELS, type ReceiptDateIssue } from '@katahimo/shared';
 import { escapeChatText as e } from '../notifications/chatText';
 import type { AccidentReportContent, DailyReportContent } from './types';
 
@@ -82,31 +83,46 @@ function receiptLine(img: ReceiptNotificationImage): string {
   return `名称: ${storeStr} / 金額: ${amountStr}${img.companyPaid ? ' / 会社負担(お客様に請求しない)' : ''}`;
 }
 
+export interface RegisteredReceiptNotificationImage extends ReceiptNotificationImage {
+  /** 登録した領収書日時 'yyyy/MM/dd HH:mm'(JST。receipts.receipted_at)。 */
+  receiptTimestamp: string;
+  /** 領収書日時が受け付ける範囲(1か月前の同じ日〜今日)の外なら理由(@katahimo/shared classifyReceiptBusinessDate)。 */
+  dateIssue: ReceiptDateIssue | null;
+}
+
 /**
- * 領収書登録時のGoogle Chat通知本文。GAS版Main.js uploadReceiptsOnlyの lwMsg 組み立てと
- * 同じ(重複除外後の画像だけを対象にする点も含む)。会社負担の画像は行の末尾にそう書く(GAS版には無い区分)。
+ * 領収書登録時のGoogle Chat通知本文。GAS版Main.js uploadReceiptsOnlyの lwMsg 組み立て(Ver. 1.1.52)と同じ
+ * (重複除外後の画像だけを対象にする点も含む)。日付は送った日ではなく領収書ごとの日時を1行ずつ書き、未来・1か月より
+ * 前の日付には印と件数の注意書きを付ける(OCR が年を読み違えたときに通知を見て気づけるように)。送った日時は
+ * 「送信日時」の行に書く。会社負担の画像は行の末尾にそう書く(GAS版には無い区分)。
  */
 export function buildReceiptNotificationText(params: {
   staffName: string;
   customerName: string | null;
-  /** 'yyyy/MM/dd HH:mm:ss'。formatJstDateTime()の出力をそのまま渡す想定。 */
-  receiptTimestamp: string;
+  /** 送った日時 'yyyy/MM/dd HH:mm'(JST)。 */
+  sentAt: string;
   /** 重複でブロックされたものを除いた、登録成功分の画像だけ。 */
-  registeredImages: ReceiptNotificationImage[];
+  registeredImages: RegisteredReceiptNotificationImage[];
   handoffText: string;
 }): string {
   const customerStr = params.customerName ? `顧客名: ${e(params.customerName)}\n` : '';
-  const dateStr = params.receiptTimestamp ? e(params.receiptTimestamp.split(' ')[0]) : '';
 
   let receiptDetails = '';
+  let outOfRangeCount = 0;
   for (const img of params.registeredImages) {
-    receiptDetails += `\n${receiptLine(img)}`;
+    if (img.dateIssue) outOfRangeCount++;
+    const issueStr = img.dateIssue ? ` ⚠${RECEIPT_DATE_ISSUE_LABELS[img.dateIssue]}` : '';
+    receiptDetails += `\n日付: ${e(img.receiptTimestamp) || '不明'}${issueStr} / ${receiptLine(img)}`;
   }
+  const warningStr =
+    outOfRangeCount > 0
+      ? `\n⚠ 1か月より前か未来の日付の領収書が${outOfRangeCount}件あります。日付を確認してください`
+      : '';
 
   const trimmedHandoff = params.handoffText.trim();
   const handoffStr = trimmedHandoff ? `\n\n申し送り:\n${e(trimmedHandoff)}` : '';
 
-  return `【領収書登録】\n担当: ${e(params.staffName) || '不明'}\n${customerStr}日付: ${dateStr}${receiptDetails}${handoffStr}`;
+  return `【領収書登録】\n担当: ${e(params.staffName) || '不明'}\n${customerStr}送信日時: ${e(params.sentAt)}${warningStr}${receiptDetails}${handoffStr}`;
 }
 
 /**
