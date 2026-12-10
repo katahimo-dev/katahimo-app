@@ -478,6 +478,11 @@ describe('管理タブ: AI(しくみ・APIキー)と通知先', () => {
     settings: {
       geminiApiKey: '••••abcd',
       geminiApiKeySet: true,
+      aiProvider: 'gemini' as const,
+      openAiApiKey: '',
+      openAiApiKeySet: false,
+      openAiReportModel: null,
+      openAiOcrModel: null,
       gchatReportWebhookUrl: 'https://chat.example/report',
       gchatReportWebhookUrlSet: true,
       gchatReceiptWebhookUrl: 'https://chat.example/receipt',
@@ -504,7 +509,7 @@ describe('管理タブ: AI(しくみ・APIキー)と通知先', () => {
     adminSettingsApi.saveGeminiApiKey.mockResolvedValue({ ok: true, changed: true, message: '' });
     renderAdmin();
     fireEvent.click(screen.getByRole('tab', { name: '🤖 AI' }));
-    fireEvent.click(await screen.findByRole('tab', { name: 'APIキー' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'AI・APIキー' }));
     const key = (await screen.findByLabelText('Gemini APIキー')) as HTMLInputElement;
     await waitFor(() => expect(key.disabled).toBe(false));
     fireEvent.change(key, { target: { value: ' new-key ' } });
@@ -518,7 +523,7 @@ describe('管理タブ: AI(しくみ・APIキー)と通知先', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存する' }));
     await waitFor(() => expect(adminSettingsApi.saveGeminiApiKey).toHaveBeenCalledWith('new-key'));
     expect(adminSettingsApi.saveGchatWebhooks).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledWith('APIキーを保存しました');
+    expect(showToast).toHaveBeenCalledWith('AIの設定を保存しました');
     await waitFor(() => expect(screen.queryByText('保存していない変更があります')).toBeNull());
   });
 

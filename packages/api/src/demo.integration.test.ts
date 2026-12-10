@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { provisionTenant, registerStaff } from '@katahimo/core/usecases';
 import { closeDatabase, createDatabase } from '@katahimo/db';
 import { DrizzleTenantDirectory, DrizzleTenantProvisioning } from '@katahimo/db/repositories';
-import { NoopAiApiKeyVerifier } from '@katahimo/integrations';
+import { NoopAiApiKeyVerifier, NoopOpenAiApiKeyVerifier } from '@katahimo/integrations';
 import { DEMO_ACCOUNTS, DEMO_AI_USES_PER_SESSION, DEMO_PASSWORD, type DemoAccount } from '@katahimo/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from './app';
@@ -33,8 +33,12 @@ const baseEnv = {
 const env = loadEnv(baseEnv);
 const appDb = createDatabase(env.DATABASE_URL, { max: 4 });
 const ownerDb = createDatabase(process.env.MIGRATION_DATABASE_URL ?? '', { max: 1, onnotice: () => {} });
-// Gemini API キーの保存の前の確認は実際の Gemini につながない(常に使えるキーとして扱う)
-const container = { ...createContainer(env, appDb), aiKeyVerifier: new NoopAiApiKeyVerifier() };
+// Gemini・OpenAI の API キーの保存の前の確認は実際の API につながない(常に使えるキーとして扱う)
+const container = {
+  ...createContainer(env, appDb),
+  aiKeyVerifier: new NoopAiApiKeyVerifier(),
+  openAiKeyVerifier: new NoopOpenAiApiKeyVerifier(),
+};
 const app = createApp({ env, container });
 
 function demoAccount(role: DemoAccount['role']): DemoAccount {
@@ -168,6 +172,46 @@ describe('公開デモ: 断る操作', () => {
     expect(hooks.status).toBe(403);
     const plain = await post('/api/settings/admin/gemini-key', { apiKey: '' }, otherAdminCookie);
     expect(plain.status).not.toBe(403);
+  });
+  it('使うAIの切り替え・OpenAI のモデルの一覧は 403。普通のテナントでは OpenAI に切り替えて読み直せる', async () => {
+    const cookie = await cookieOf(demoSlug, admin.email, DEMO_PASSWORD);
+    const openAi = {
+      provider: 'openai',
+      openAiApiKey: 'sk-integration-1234',
+      openAiReportModel: 'gpt-5.4-mini',
+      openAiOcrModel: 'gpt-5.4',
+    };
+    expect((await post('/api/settings/admin/ai', openAi, cookie)).status).toBe(403);
+    expect((await post('/api/settings/admin/openai-models', { apiKey: 'sk-x' }, cookie)).status).toBe(403);
+
+    const models = await post('/api/settings/admin/openai-models', { apiKey: 'sk-x' }, otherAdminCookie);
+    expect(models.status).toBe(200);
+    expect(await models.json()).toEqual({
+      models: ['gpt-5.4-mini', 'gpt-5.4', 'o3-mini'],
+      ocrModels: ['gpt-5.4-mini', 'gpt-5.4'],
+    });
+    expect((await post('/api/settings/admin/ai', openAi, otherAdminCookie)).status).toBe(200);
+    const view = (await (
+      await app.request('/api/settings/admin', { headers: { Cookie: otherAdminCookie } })
+    ).json()) as { settings: Record<string, unknown> };
+    expect(view.settings).toMatchObject({
+      aiProvider: 'openai',
+      openAiApiKeySet: true,
+      openAiApiKey: '••••••••1234',
+      openAiReportModel: 'gpt-5.4-mini',
+      openAiOcrModel: 'gpt-5.4',
+    });
+    // 一覧に無いモデルは保存しない(400、項目つき)
+    const rejected = await post(
+      '/api/settings/admin/ai',
+      { ...openAi, openAiApiKey: undefined, openAiReportModel: 'gpt-9' },
+      otherAdminCookie,
+    );
+    expect(rejected.status).toBe(400);
+    expect(((await rejected.json()) as { fields?: Record<string, string> }).fields).toHaveProperty(
+      'openAiReportModel',
+    );
+    expect((await post('/api/settings/admin/ai', { provider: 'gemini' }, otherAdminCookie)).status).toBe(200);
   });
 });
 

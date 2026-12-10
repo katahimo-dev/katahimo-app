@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { type AdminSettingsValues, planSettingsSave } from './saveSettingsPlan';
+import { type AdminSettingsValues, OPENAI_INCOMPLETE_MESSAGE, planSettingsSave } from './saveSettingsPlan';
 
 const loaded: AdminSettingsValues = {
   geminiApiKey: 'key-1',
+  aiProvider: 'gemini',
+  openAiApiKey: '',
+  openAiReportModel: '',
+  openAiOcrModel: '',
   reportWebhookUrl: 'https://chat.example/report',
   receiptWebhookUrl: 'https://chat.example/receipt',
 };
@@ -44,8 +48,33 @@ describe('planSettingsSave(GAS版 saveSettings の判定)', () => {
     expect(planSettingsSave(loaded, { ...loaded, reportWebhookUrl: ' https://chat.example/new ' })).toEqual({
       kind: 'save',
       keyChanged: false,
+      aiChanged: false,
       webhooksChanged: true,
       values: { ...loaded, reportWebhookUrl: 'https://chat.example/new' },
+    });
+  });
+
+  it('OpenAI を選ぶにはキーと2つのモデルが要る', () => {
+    const openai = {
+      ...loaded,
+      aiProvider: 'openai' as const,
+      openAiApiKey: 'sk-1',
+      openAiReportModel: 'gpt-5.4-mini',
+    };
+    expect(planSettingsSave(loaded, openai)).toEqual({ kind: 'error', message: OPENAI_INCOMPLETE_MESSAGE });
+    expect(planSettingsSave(loaded, { ...openai, openAiOcrModel: 'gpt-5.4-mini' })).toMatchObject({
+      kind: 'save',
+      keyChanged: false,
+      aiChanged: true,
+      webhooksChanged: false,
+    });
+  });
+
+  it('保存済みの OpenAI のキーは空にできない(Gemini のままでも)', () => {
+    const saved = { ...loaded, openAiApiKey: '••••1234' };
+    expect(planSettingsSave(saved, { ...saved, openAiApiKey: ' ' })).toEqual({
+      kind: 'error',
+      message: 'OpenAI APIキーを空にすることはできません',
     });
   });
 });

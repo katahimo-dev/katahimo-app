@@ -155,6 +155,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'settings.gemini_api_key.changed': 'Gemini APIキーの変更',
   'settings.gemini_api_key.save_rejected': 'Gemini APIキーの保存を断った',
   'settings.gemini_key.verify_failed': 'Gemini APIキーを確かめられず保存しなかった',
+  'settings.ai.changed': '使うAI・OpenAIのモデルの変更',
+  'settings.ai.save_rejected': 'AIの設定の保存を断った',
+  'settings.openai_api_key.changed': 'OpenAI APIキーの変更',
+  'settings.openai_key.verify_failed': 'OpenAI APIキーを確かめられず保存しなかった',
+  'settings.openai_models.list_failed': 'OpenAIモデル一覧の取得の失敗',
   // モデルの設定は無くなった(自動で選ぶ)。以前の版が残した行の表示のために名前だけ残す
   'settings.gemini_models.changed': 'Geminiモデルの変更',
   'settings.gemini_models.save_rejected': 'Geminiモデルの保存を断った',

@@ -20,6 +20,7 @@ import type {
   ImportRunRepository,
   OutboxMessageInput,
   OutboxWriter,
+  TenantAiSettings,
   TenantSecretRecord,
   TenantSecretRepository,
   TenantSettingsRecord,
@@ -44,6 +45,9 @@ export class DrizzleTenantSettingsRepository extends TenantBound implements Tena
       .select({
         careRecordRetentionDays: tenantSettings.careRecordRetentionDays,
         customerDataVersion: tenantSettings.customerDataVersion,
+        aiProvider: tenantSettings.aiProvider,
+        openaiReportModel: tenantSettings.openaiReportModel,
+        openaiOcrModel: tenantSettings.openaiOcrModel,
       })
       .from(tenantSettings)
       .where(eq(tenantSettings.tenantId, this.tenantId));
@@ -51,7 +55,26 @@ export class DrizzleTenantSettingsRepository extends TenantBound implements Tena
       throw new Error(
         `テナントの設定がありません(tenantId=${this.tenantId})。provision_tenant で作成してください`,
       );
-    return row;
+    return {
+      careRecordRetentionDays: row.careRecordRetentionDays,
+      customerDataVersion: row.customerDataVersion,
+      ai: {
+        provider: row.aiProvider,
+        openAiReportModel: row.openaiReportModel,
+        openAiOcrModel: row.openaiOcrModel,
+      },
+    };
+  }
+
+  async updateAi(ai: TenantAiSettings): Promise<void> {
+    await this.tx
+      .update(tenantSettings)
+      .set({
+        aiProvider: ai.provider,
+        openaiReportModel: ai.openAiReportModel,
+        openaiOcrModel: ai.openAiOcrModel,
+      })
+      .where(eq(tenantSettings.tenantId, this.tenantId));
   }
 
   async bumpCustomerDataVersion(): Promise<number> {

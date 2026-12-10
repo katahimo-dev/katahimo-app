@@ -136,6 +136,7 @@
 | 版数 | 「Ver. 1.1.0」(手で書いた値) | `packages/web/package.json` の version | 同等 |
 | Gemini の APIキー | 平文で返し「表示」で見せる。確かめずに保存 | 伏せ字と設定済みの印だけを返す。伏せ字の一部だけ書き換えた値は 400。新しいキーは保存の前に Gemini で確かめ、使えない・確かめられないキーは保存しない(02 10.3) | 改善 |
 | Gemini のモデル・最新のモデル一覧 | `saveGeminiModelSettingsForAdmin` / `listAvailableGeminiModelsForAdmin`(管理者がモデルを選ぶ) | 無い。モデルは自動で選ぶ(日報・事故報告は Flash 系 → Flash-Lite 系、領収書の読み取りは Flash-Lite 系。使えないモデルは次に切り替える。05 6章) | 同等(GAS版 Ver. 1.1.50 も同じく自動で選ぶ。モデルの入れ替わりで管理者が設定し直さなくてよいように) |
+| 使うAI(Gemini / OpenAI)・OpenAI のキーとモデル | スクリプトプロパティ `AI_PROVIDER` / `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_OCR_MODEL`(Ver. 1.1.58。管理者設定で選び、キーとモデルは確かめずに保存) | テナントごとに 🛠 管理 →「🤖 AI → AI・APIキー」で選ぶ。キーは封をして保存し伏せ字だけを返す。日報・事故報告用と領収書用のモデルを選ぶのは同じ(一覧の絞り込みも同じ)。保存の前にキーと選んだモデルを OpenAI の一覧で確かめる。公開デモでは切り替えを断る(02 10.3) | 改善 |
 | Google Chat の Webhook | 平文で返す | 伏せ字だけ。`https://chat.googleapis.com/v1/spaces/…` だけ受け付ける | 改善 |
 | 通知(翌日の予定のお知らせ) | — | 「翌日の予定を通知する」「テスト通知を送る」(8章) | 改善 |
 | アプリとして使う(PWA) | ブラウザで Web App の URL を開く | ホーム画面に追加できる。新しい版はお知らせの「更新する」で切り替える(書きかけを消さない) | 改善 |
@@ -152,7 +153,7 @@
 | 操作ログを見る | Drive の月ごとの CSV を開く | 🛠 管理 →「操作ログ」(期間・レベル・スタッフ・操作の種類で絞り込み、CSV で保存。閲覧とダウンロードも記録) | 改善 |
 | 顧客CSVを今すぐ取り込む | `forceImportCsv(token)`(画面は無く、エディタから管理者のトークンを渡して実行) | お客様タブの「🔄 お客様の情報を今すぐ取り込む」(コーディネーター・管理者。`POST /api/admin/customers/import` を `force: false` で呼ぶ)。消えるお客様が2割を超えたら適用しない。歯止めを超えて強制する `force` は管理者の API だけ(02 5章・04 2.9) | 改善 |
 | 勤怠集計の行の書き直し | `refreshAttendanceForStaffOnDate`(画面から呼ばれない) | `POST /api/attendance/day/aggregate/refresh`(画面は無い) | 同等 |
-| Gemini・Google Chat の設定 | 設定の「詳細設定(管理者のみ)」 | 🛠 管理 →「🤖 AI」→「APIキー」と「🔔 通知先」(管理者の設定を管理タブの1か所にまとめた。保存の決まりは同じ) | 変更(設定が2か所に分かれないように) |
+| Gemini・Google Chat の設定 | 設定の「詳細設定(管理者のみ)」 | 🛠 管理 →「🤖 AI」→「AI・APIキー」と「🔔 通知先」(管理者の設定を管理タブの1か所にまとめた。保存の決まりは同じ) | 変更(設定が2か所に分かれないように) |
 | トリガーの設定 | `Triggers.js` の `setupAllTriggers()` をエディタで実行 | Cloud Scheduler(`infra/gcp/scheduler.tf`)。止める・動かすは `scheduler_paused` | 同等 |
 | 調べる道具 | `debug.js`・`ConfigInspect.js`・`copyProperty.js` をエディタで実行 | Cloud Logging(要求ごとの ID)、運用スクリプト(07「運用スクリプト」)、`pnpm outbox:once` | 変更(実行環境がサーバーになったため、エディタの関数ではなくログとコマンドで調べる) |
 | テナント(法人)の作成 | —(1社専用) | `pnpm tenant:create`(最初の管理者も作る) | 改善 |
@@ -277,7 +278,7 @@
 | 準備 | 顧客CSVの取込元のフォルダの設定(`pnpm tenant:customer-source`)と取込(`pnpm import:reserva` か `csv-import` ジョブの手動実行。この後は10分ごとに自動) | 運用者 | 2.1 |
 | 準備 | スタッフごとの予定を読むカレンダー・自宅住所・移動手段の設定(🛠 管理 →「スタッフ」) | 管理者 | 2.1 |
 | 準備 | カレンダーと顧客CSVのフォルダをサービスアカウントに共有 | カレンダー・Drive の持ち主 | 2.1 |
-| 準備 | Google Chat の Webhook・Gemini のキーの保存(🛠 管理 →「🔔 通知先」「🤖 AI → APIキー」) | 管理者 | 2.1 |
+| 準備 | Google Chat の Webhook・Gemini のキーの保存(🛠 管理 →「🔔 通知先」「🤖 AI → AI・APIキー」) | 管理者 | 2.1 |
 | 準備 | 日報AIの会社の方針(🛠 管理 →「🤖 AI → ① プロンプト」の `daily_report.company_policy` に、お客様のプロンプト変更案の社是の1文)と、日報キーワード表現マスターの取込(「🤖 AI → ② 日報の言葉の表」) | 管理者 | 2.1 |
 | 準備 | Web Push の鍵(`pnpm push:vapid-keys` → VAPID の設定)とテスト通知の確認 | 運用者 | 2.1 |
 | 準備(ミラーを続けるなら) | GAS版に `Bridge.js` Ver. 1.1.38 以降をデプロイし、`gas_bridge_url`・`gas-bridge-secret`・`gas_bridge_tenant`・`mirror_to_google_sheets` を設定。GAS版の Web App を公開したままにする | GAS のアカウントを持つ人・運用者 | 2.2 |

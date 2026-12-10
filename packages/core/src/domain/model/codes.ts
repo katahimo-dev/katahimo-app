@@ -25,8 +25,12 @@ export const TENANT_SECRET_NAMES = [
   'gemini_api_key',
   'gchat_report_webhook',
   'gchat_receipt_webhook',
+  'openai_api_key',
 ] as const;
 export type TenantSecretName = (typeof TENANT_SECRET_NAMES)[number];
+
+/** 日報・事故報告の生成と領収書の読み取りに使うAI(tenant_settings.ai_provider。値は管理画面の API 契約と共有する)。 */
+export { AI_PROVIDERS, type AiProvider } from '@katahimo/shared';
 
 /**
  * 取込の経路(import_runs.source)。external_api は外部システムからの顧客の受け取り(POST /api/integrations/customers)、

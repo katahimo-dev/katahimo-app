@@ -4,6 +4,7 @@ export * from './jstTime';
 export * from './listing';
 export * from './modelFallback';
 export * from './notificationText';
+export * from './openAiModels';
 export * from './promptAssembly';
 export * from './receiptCancel';
 export * from './receiptDedupe';

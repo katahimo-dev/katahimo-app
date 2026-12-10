@@ -36,6 +36,13 @@
       "when": 1790942356552,
       "tag": "0004_defense_in_depth",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796907755668,
+      "tag": "0005_openai_provider",
+      "breakpoints": true
     }
   ]
 }

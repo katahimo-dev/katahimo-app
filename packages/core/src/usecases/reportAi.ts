@@ -57,17 +57,31 @@ export interface ReportAiCaller {
 }
 
 /**
- * テナントの秘密値(tenant_secrets)に Gemini API キーがあればそのキーを使い、無ければ .env の設定(deps.reportAi、
- * 未設定なら Noop)にする。キーが開けないときも .env の設定に戻す(AI の下書き・読み取りは失敗しても結果の形で
- * 返す処理のため、ここで例外にしない)。モデルは自動で選ぶ(core/domain/reports/modelFallback.ts)。
+ * テナントの設定(tenant_settings.ai_provider)で使うAIを決めて組み立てる。
+ * - gemini: 秘密値(tenant_secrets)に Gemini API キーがあればそのキーを使い、無ければ .env の設定(deps.reportAi、
+ *   未設定なら Noop)にする。モデルは自動で選ぶ(core/domain/reports/modelFallback.ts)。
+ * - openai: 秘密値の OpenAI のキーと管理者が選んだモデルで組み立てる。キーが無い・開けないときも .env の Gemini には
+ *   戻さない(管理者が選んだAIと違うAIで書かない。実装が「API Key Missing」を返す)。
+ * 設定・キーが読めないときは .env の設定に戻す(AI の下書き・読み取りは失敗しても結果の形で返す処理のため、ここで
+ * 例外にしない)。
  */
 export async function resolveReportAiPort(
   deps: Pick<ReportAiDeps, 'uow' | 'secretBox' | 'appLog' | 'reportAi' | 'reportAiFactory'>,
   tenantId: string,
 ): Promise<ReportAiPort> {
-  let apiKey: string;
   try {
-    apiKey = await readTenantSecret(deps, tenantId, 'gemini_api_key');
+    const { ai } = await deps.uow.run(tenantId, (r) => r.settings.get());
+    if (ai.provider === 'openai') {
+      return deps.reportAiFactory.create({
+        provider: 'openai',
+        apiKey: await readTenantSecret(deps, tenantId, 'openai_api_key'),
+        reportModel: ai.openAiReportModel,
+        ocrModel: ai.openAiOcrModel,
+      });
+    }
+    const apiKey = await readTenantSecret(deps, tenantId, 'gemini_api_key');
+    if (!apiKey) return deps.reportAi;
+    return deps.reportAiFactory.create({ provider: 'gemini', apiKey });
   } catch (e) {
     await deps.appLog.write({
       tenantId,
@@ -77,8 +91,6 @@ export async function resolveReportAiPort(
     });
     return deps.reportAi;
   }
-  if (!apiKey) return deps.reportAi;
-  return deps.reportAiFactory.create({ apiKey });
 }
 
 /**
@@ -111,22 +123,40 @@ async function availableModelsOf(reportAi: ReportAiPort): Promise<string[] | nul
   return reportAi.hasApiKey && reportAi.availableModels ? await reportAi.availableModels() : null;
 }
 
-/** 日報・事故報告で試すモデルの順番(core/domain/reports/modelFallback.ts)。API キーが無ければ空。 */
+/**
+ * 日報・事故報告で試すモデルの順番。管理者が選んだモデルだけを使う実装(OpenAI)はそのモデル1つ(未選択なら空)、
+ * Gemini は core/domain/reports/modelFallback.ts の順。API キーが無ければ空。
+ */
 async function reportModelChainOf(reportAi: ReportAiPort): Promise<string[]> {
   if (!reportAi.hasApiKey) return [];
+  if (reportAi.fixedModels) return reportAi.fixedModels.report ? [reportAi.fixedModels.report] : [];
   return buildReportModelChain(await availableModelsOf(reportAi));
 }
 
+/** 領収書の読み取りで試すモデルの順番(OpenAI は選んだモデル1つ、Gemini は Flash-Lite 系)。API キーが無ければ空。 */
+async function ocrModelChainOf(reportAi: ReportAiPort): Promise<string[]> {
+  if (!reportAi.hasApiKey) return [];
+  if (reportAi.fixedModels) return reportAi.fixedModels.ocr ? [reportAi.fixedModels.ocr] : [];
+  return buildOcrModelChain(await availableModelsOf(reportAi));
+}
+
+/** 画面が指定してよいモデルか(OpenAI は選んだモデルだけ、Gemini は Flash / Flash-Lite 系の名前)。 */
+function isAllowedReportModel(reportAi: ReportAiPort, model: string): boolean {
+  if (!reportAi.hasApiKey) return false;
+  if (reportAi.fixedModels) return model === reportAi.fixedModels.report;
+  return reportModelFamilyOf(model) !== null;
+}
+
 /**
- * 保育日報・事故報告の生成で試すモデルの順番(Flash 系 → Flash-Lite 系。系統の中は -latest が先頭)。画面はこの順に
- * generateDailyReportDraft / generateAccidentReportDraft の model を変えて呼び、いま試しているモデルを見せる。
- * API キーが無ければ空。
+ * 保育日報・事故報告の生成で試すモデルの順番(Gemini は Flash 系 → Flash-Lite 系。系統の中は -latest が先頭。
+ * OpenAI は管理者が選んだモデル1つ)。画面はこの順に generateDailyReportDraft / generateAccidentReportDraft の
+ * model を変えて呼び、いま試しているモデルを見せる。API キーが無ければ空。
  */
 export async function listReportModels(deps: ReportAiDeps, caller: ReportAiCaller): Promise<string[]> {
   return reportModelChainOf(await resolveReportAiPort(deps, caller.tenantId));
 }
 
-/** 試すモデル。画面の指定(Flash / Flash-Lite 系だけ。それ以外・API キーが無いのに指定は 400)か、順番の先頭。 */
+/** 試すモデル。画面の指定(isAllowedReportModel。それ以外・API キーが無いのに指定は 400)か、順番の先頭。 */
 interface ChosenModel {
   /** 使うモデル(API キーが無ければ null)。 */
   model: string | null;
@@ -138,7 +168,7 @@ async function chooseReportModel(
   reportAi: ReportAiPort,
   requested: string | undefined,
 ): Promise<ChosenModel> {
-  if (requested !== undefined && (!reportAi.hasApiKey || reportModelFamilyOf(requested) === null)) {
+  if (requested !== undefined && !isAllowedReportModel(reportAi, requested)) {
     throw invalid('このモデルは使えません', { model: '使えないモデルです' }, 'model_not_allowed');
   }
   const chain = await reportModelChainOf(reportAi);
@@ -451,9 +481,10 @@ export async function generateAccidentReportDraft(
 
 /**
  * GAS版GeminiReport.js extractAmountFromImageに対応。失敗時も空値のフォールバックを返す。
- * モデルは Flash-Lite 系だけを順に(最大 MAX_OCR_MODEL_ATTEMPTS)サーバーの中で試す(画面は変えない)。試し直す意味の
- * ある失敗(混雑・上限・モデルが無い・時間切れ)のときだけ次のモデルに進み、失敗ごとに ERROR `ai.receipt_ocr.failed`
- * (モデル名つき)、切り替え先で読めたら WARN `ai.receipt_ocr.model_fallback_succeeded` を残す。
+ * Gemini はモデルを Flash-Lite 系だけ順に(最大 MAX_OCR_MODEL_ATTEMPTS)サーバーの中で試す(画面は変えない)。試し直す
+ * 意味のある失敗(混雑・上限・モデルが無い・時間切れ)のときだけ次のモデルに進み、失敗ごとに ERROR `ai.receipt_ocr.failed`
+ * (モデル名つき)、切り替え先で読めたら WARN `ai.receipt_ocr.model_fallback_succeeded` を残す。OpenAI は管理者が
+ * 選んだ領収書用のモデルを1回だけ使う。
  */
 export async function extractReceiptAmount(
   deps: ReportAiDeps,
@@ -461,7 +492,7 @@ export async function extractReceiptAmount(
   base64Image: string,
 ): Promise<ReceiptOcrResult> {
   const reportAi = await resolveReportAiPort(deps, caller.tenantId);
-  const chain = reportAi.hasApiKey ? buildOcrModelChain(await availableModelsOf(reportAi)) : [];
+  const chain = await ocrModelChainOf(reportAi);
   const models: (string | null)[] = chain.length > 0 ? chain : [null];
   let last: ReceiptOcrResult = { amount: '', storeName: '', receiptDate: '' };
   for (const [attempt, model] of models.entries()) {

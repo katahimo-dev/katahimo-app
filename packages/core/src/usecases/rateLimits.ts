@@ -91,10 +91,10 @@ export interface RateLimitPolicy {
   /** 日報AIの調整の xlsx の取込(確かめる dryRun・反映の両方。管理者単位の1時間の上限。理由は staffXlsxImportStaff と同じ)。 */
   reportAiXlsxImportStaff: RateLimitRule;
   /**
-   * Gemini API キーの保存(管理者単位の1時間の上限)。保存ごとに Gemini へ確かめの問い合わせをするため
-   * (公開デモでは誰でも管理者でログインできる)。
+   * AI の API キー・設定の保存と OpenAI のモデルの一覧(Gemini のキーの保存・AI の設定の保存・モデルの一覧で共有する
+   * 管理者単位の1時間の上限)。どれも Gemini / OpenAI へ問い合わせるため(公開デモでは誰でも管理者でログインできる)。
    */
-  geminiKeySaveStaff: RateLimitRule;
+  aiKeyCheckStaff: RateLimitRule;
   /**
    * 顧客CSVの手動の取込(コーディネーター・管理者単位の1時間の上限)。押すたびに Drive のフォルダを読み、新しい版が
    * あれば取り込むため、押し続けで取込を詰まらせない。
@@ -151,7 +151,7 @@ export const DEFAULT_RATE_LIMIT_POLICY: RateLimitPolicy = {
   staffImportApplyStaff: { name: 'staff_import_apply_staff', limit: 5, windowMs: 10 * MINUTE_MS },
   staffXlsxImportStaff: { name: 'staff_xlsx_import_staff', limit: 30, windowMs: HOUR_MS },
   reportAiXlsxImportStaff: { name: 'report_ai_xlsx_import_staff', limit: 30, windowMs: HOUR_MS },
-  geminiKeySaveStaff: { name: 'gemini_key_save_staff', limit: 20, windowMs: HOUR_MS },
+  aiKeyCheckStaff: { name: 'ai_key_check_staff', limit: 30, windowMs: HOUR_MS },
   customerCsvImportStaff: { name: 'customer_csv_import_staff', limit: 30, windowMs: HOUR_MS },
 };
 

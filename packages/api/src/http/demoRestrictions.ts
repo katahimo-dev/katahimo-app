@@ -19,6 +19,8 @@ import { apiError } from './responses';
  * - スタッフの xlsx の取込・パスワード案内メール、顧客 CSV の取込(データを丸ごと入れ替える・メールを送る)
  * - Google Chat の通知先の保存(訪問者の入れた先へ外部送信が起きる)。Gemini の API キーは保存できる(デモでも実際に
  *   AI で書けるように。毎晩の作り直しでも引き継ぐ)
+ * - 使うAI(OpenAI への切り替え)・OpenAI のキーの保存とモデルの一覧(1人の切り替えで全員の AI が訪問者のキーに
+ *   変わる。デモは Gemini で動かし、作り直しで引き継ぐのも Gemini のキーだけ)
  * 日報AIの調整の xlsx の取込は断らない(運用担当者がデモ用の管理者でお客様の日報キーワード表現マスターを入れ、毎晩の
  * 作り直しで引き継ぐため。取込は突き合わせて足す・直すだけで行を消さない。回数は管理者ごとの `report_ai_xlsx_import_staff` で絞る)。
  * また、アカウント単位のログインのロックはしない(誰かがわざと間違え続けると全員がログインできなくなるため。
@@ -116,6 +118,13 @@ export const DEMO_RESTRICTION_RULES: readonly DemoRestrictionRule[] = [
     name: 'settings.gchat_webhooks.save',
     method: 'POST',
     path: /^\/api\/settings\/admin\/gchat-webhooks$/,
+    tenant: 'session',
+  },
+  { name: 'settings.ai.save', method: 'POST', path: /^\/api\/settings\/admin\/ai$/, tenant: 'session' },
+  {
+    name: 'settings.openai_models.list',
+    method: 'POST',
+    path: /^\/api\/settings\/admin\/openai-models$/,
     tenant: 'session',
   },
 ];

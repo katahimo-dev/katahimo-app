@@ -12,6 +12,10 @@ describe('matchDemoRestriction', () => {
     });
     expect(matchDemoRestriction('POST', '/api/admin/staff/abc/password-guide')?.targetId).toBe('abc');
     expect(matchDemoRestriction('POST', '/api/admin/staff/import')?.rule.name).toBe('staff.xlsx_import');
+    expect(matchDemoRestriction('POST', '/api/settings/admin/ai')?.rule.name).toBe('settings.ai.save');
+    expect(matchDemoRestriction('POST', '/api/settings/admin/openai-models')?.rule.name).toBe(
+      'settings.openai_models.list',
+    );
   });
 
   it('デモでも使える操作は当たらない(入力・編集・閲覧、スタッフの追加、プロンプトの編集)', () => {

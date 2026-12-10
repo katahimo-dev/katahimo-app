@@ -102,7 +102,7 @@ exceljs は展開した XML の数十倍のメモリを使い、展開して30MB
 | `visit_complete_staff` | テナント + スタッフ | 1時間60回(「訪問終わりました」の通知 `POST /api/reports/visit-complete`。押すたびに Google Chat に送るため) | 429 | — |
 | `push_test_staff` | テナント + スタッフ | 1時間10回 | 429 | — |
 | `push_subscribe_staff` | テナント + スタッフ | 1時間30回 | 429 | — |
-| `gemini_key_save_staff` | テナント + スタッフ | 1時間20回(Gemini API キーの保存。保存ごとに Gemini へ確かめるため) | 429 | — |
+| `ai_key_check_staff` | テナント + スタッフ | 1時間30回(Gemini API キーの保存・使うAIの保存・OpenAI のモデルの一覧で共有。どれも Gemini / OpenAI へ問い合わせるため) | 429 | — |
 | `integration_customers_key` | テナント + 外部連携の API キー | 1時間120回 | 429 | — |
 | `integration_auth_failure_ip` | 送信元IP(`/api/integrations/*` の認証の失敗) | 15分に30回 → 15分ロック(ロック中は認証もしない) | 429 | — |
 | `attendance_export_staff` | テナント + スタッフ | 1時間30回(出勤簿の Excel の書き出し。1人分・全員分の合計) | 429 | — |
@@ -144,6 +144,7 @@ exceljs は展開した XML の数十倍のメモリを使い、展開して30MB
 | `PATCH`・`DELETE /api/admin/staff/:id`(デモ用アカウント `DEMO_ACCOUNTS` だけ。他のスタッフは編集できる)、`POST /api/admin/staff/:id/password-guide`、`POST /api/admin/staff/import` | 同上 |
 | `POST /api/admin/customers/import` | 顧客を丸ごと入れ替える |
 | `POST /api/settings/admin/gchat-webhooks` | 訪問者の入れた送り先へ外部送信が起きる |
+| `POST /api/settings/admin/ai`・`/openai-models` | 訪問者が自分の OpenAI のキーに切り替えると、ほかの訪問者のメモがその人のアカウントへ送られる(デモは Gemini だけで動かす) |
 | `GET /api/admin/audit-logs`・`/audit-logs.csv` | 操作ログに他の訪問者の送信元IP・ブラウザが残る(共有の管理者アカウントで見られる) |
 
 - 日報AIの調整の xlsx の取込(`POST /api/admin/report-ai/import`)は断らない。運用担当者がデモ用の管理者でお客様の日報キーワード表現マスターを
@@ -300,8 +301,10 @@ INFO `report.<daily|accident>.saved`(他人名義なら `targetStaffId`)。Googl
 | --- | --- | --- | --- |
 | `GET /api/ui-config` | ログイン | — / `uiConfigResponseSchema` | `{ dailyPlaceholder, accidentPlaceholder, accidentHint, hiyariPlaceholder, assessments, educationLevels, customerReportFooter }`(テナントの上書き → `defaults/aiPrompts.ts`)。`customerReportFooter` は保護者に送る文の最後に画面が付ける定型文(`daily_report.customer_footer`。空文字 = 付けない)。PSI の定義・判定基準は日報AIの調整の PSI(段階ごと)があればその文言。`educationLevels` = `{ title, levels: [{ score, label, customerProfile, usage }] }`(★1〜5 の説明): 日報AIの調整の教育思考★(段階ごと)があればその呼称・想定顧客像・教育語の使い方、空の項目と行の無い段階は `EDUCATION_LEVEL_DEFINITIONS`(`defaults/assessments.ts`) |
 | `GET /api/data-version` | ログイン | — / `dataVersionResponseSchema` | `{ dataVersion: '12' }`(`tenant_settings.customer_data_version`) |
-| `GET /api/settings/admin` | 管理者 | — / `adminSettingsResponseSchema` | `{ settings: { geminiApiKey, geminiApiKeySet, gchatReportWebhookUrl, gchatReportWebhookUrlSet, gchatReceiptWebhookUrl, gchatReceiptWebhookUrlSet } }`。秘密値は伏せ字 モデルは自動で選ぶので返さない(モデルの設定の `POST /api/settings/admin/gemini-models`・`/gemini-models/available` は廃止。05 6章) |
+| `GET /api/settings/admin` | 管理者 | — / `adminSettingsResponseSchema` | `{ settings: { geminiApiKey, geminiApiKeySet, aiProvider, openAiApiKey, openAiApiKeySet, openAiReportModel, openAiOcrModel, gchatReportWebhookUrl, gchatReportWebhookUrlSet, gchatReceiptWebhookUrl, gchatReceiptWebhookUrlSet } }`。秘密値は伏せ字 モデルは自動で選ぶので返さない(モデルの設定の `POST /api/settings/admin/gemini-models`・`/gemini-models/available` は廃止。05 6章) |
 | `POST /api/settings/admin/gemini-key` | 管理者 | `saveGeminiApiKeyRequestSchema`(`apiKey` 500字まで)/ `saveSettingsResponseSchema` | `{ ok, changed, message }`。空・伏せ字の一部だけ書き換えは 400。新しいキーは保存の前に Gemini の ListModels(1ページ、8秒まで)で確かめ、確かめられなければ何も保存しない: キーを断られた(Gemini が 400・401・403)・日報のモデル(Flash / Flash-Lite 系)が一覧に無い → 400 `validation_failed` + `fields.apiKey`、つながらない・5xx・429・時間切れ → 502 `upstream_unavailable`(どちらも WARN `settings.gemini_key.verify_failed`、details は理由コードと HTTP ステータスだけ)。変更なし・空・伏せ字の一部の書き換えは確かめない。SECURITY `settings.gemini_api_key.changed` |
+| `POST /api/settings/admin/ai` | 管理者 | `saveAiSettingsRequestSchema`(`provider` `gemini`/`openai`、`openAiApiKey?` 500字まで、`openAiReportModel?`・`openAiOcrModel?` 100字まで・`null` で未選択)/ `saveSettingsResponseSchema` | `{ ok, changed, message }`。キーの省略・伏せ字のままは保存済みのまま、モデルの省略は今の値のまま。`openai` にはキーと2つのモデルが要る。キーかモデルが変わるとき・`openai` に切り替えるときは、保存の前に OpenAI の `GET /v1/models`(10秒まで)で確かめ、選んだモデルが一覧(文章向けの絞り込みの後)に無ければ保存しない。誤り → 400 `validation_failed` + `fields`(`openAiApiKey` / `openAiReportModel` / `openAiOcrModel`)、つながらない・5xx・429・時間切れ → 502 `upstream_unavailable`。キーは封をして `tenant_secrets` の `openai_api_key`、AI とモデルは `tenant_settings`。SECURITY `settings.openai_api_key.changed` / INFO `settings.ai.changed` / WARN `settings.ai.save_rejected`・`settings.openai_key.verify_failed`(02 10.3) |
+| `POST /api/settings/admin/openai-models` | 管理者 | `listOpenAiModelsRequestSchema`(`apiKey?`)/ `openAiModelListResponseSchema` | `{ models, ocrModels }`(新しい順。`ocrModels` は画像を読めるものだけ)。`apiKey` の省略・空・伏せ字のままは保存済みのキー。キーが無い・伏せ字の一部の書き換え・キーを断られた → 400 + `fields.apiKey`、つながらない等 → 502(WARN `settings.openai_models.list_failed`) |
 | `POST /api/settings/admin/gchat-webhooks` | 管理者 | `saveGchatWebhooksRequestSchema`(`reportWebhookUrl?`・`receiptWebhookUrl?`)/ 同上 | 新しい値は `https://chat.googleapis.com/v1/spaces/<space>/messages?…` だけ。SECURITY `settings.gchat_webhooks.changed`、WARN `.save_rejected` |
 | `GET /api/settings/admin/prompts` | 管理者 | — / `aiPromptListResponseSchema` | `{ prompts: [{ key, kind, label, body, defaultBody, customized, updatedAt, revision }] }`。`revision` はキーの最新の版(履歴 `ai_prompt_revisions` の最大値。保存したことが無ければ 0) |
 | `PUT /api/settings/admin/prompts` | 管理者 | `updateAiPromptsRequestSchema`(`prompts: [{ key, body｜null, revision? }]`、本文は2万字まで)/ 同上 | null・空・既定値と同じなら上書きを消す(空の本文を保存できる `daily_report.customer_footer` だけは、空 = 「付けない」として保存し、null か既定値と同じ本文で上書きを消す)。未知の key が含まれると 400 で何も変えない。`revision` が最新の版と違えば(他の管理者が先に保存した)409 で何も変えない(WARN `settings.ai_prompts.update_rejected`)。INFO `settings.ai_prompts.updated` |

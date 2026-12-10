@@ -988,13 +988,26 @@ async function runJourney() {
     });
 
     await step(page, 'admin-ai-connection', async () => {
-      await page.getByRole('tab', { name: 'APIキー', exact: true }).click();
+      await page.getByRole('tab', { name: 'AI・APIキー', exact: true }).click();
       await page.locator('#settingGeminiApiKey').waitFor({ state: 'visible', timeout: 10_000 });
-      // モデルは自動で選ぶので、モデルを選ぶ欄・一覧の取得は無い
+      // Gemini のモデルは自動で選ぶので、Gemini のモデルを選ぶ欄は無い
       assert(
         (await page.locator('#settingGeminiReportModel, #settingGeminiOcrModel').count()) === 0,
-        'APIキーの画面にモデルを選ぶ欄が残っている',
+        'APIキーの画面に Gemini のモデルを選ぶ欄が残っている',
       );
+      // OpenAI を選ぶと OpenAI のキーと2つのモデルの欄に替わる(保存はせず Gemini に戻す)
+      await page.getByRole('radio', { name: 'OpenAI' }).check();
+      await page.locator('#settingOpenAiApiKey').waitFor({ state: 'visible', timeout: 10_000 });
+      assert(
+        (await page.locator('#settingOpenAiReportModel, #settingOpenAiOcrModel').count()) === 2,
+        'OpenAI のモデルを選ぶ欄が無い',
+      );
+      assert(
+        (await page.locator('#settingGeminiApiKey').count()) === 0,
+        'OpenAI なのに Gemini のキーの欄がある',
+      );
+      await page.getByRole('radio', { name: 'Gemini' }).check();
+      await page.locator('#settingGeminiApiKey').waitFor({ state: 'visible', timeout: 10_000 });
       return undefined;
     });
 

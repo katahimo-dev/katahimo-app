@@ -4,13 +4,19 @@ import type { TenantSecretName } from '../domain/model';
 import type { AiApiKeyVerification, ReportAiPort } from '../ports/ai';
 import { notifyWithLog } from './notify';
 import type { ReportAiDeps } from './reportAi';
-import { generateDailyReportDraft } from './reportAi';
+import { extractReceiptAmount, generateDailyReportDraft, listReportModels } from './reportAi';
 import type { SettingsActor, SettingsDeps } from './settings';
 import {
   GEMINI_KEY_NO_MODEL_MESSAGE,
   GEMINI_KEY_REJECTED_MESSAGE,
   GEMINI_KEY_UNVERIFIED_MESSAGE,
   getAdminSettings,
+  listOpenAiModelsForAdmin,
+  OPENAI_KEY_EMPTY_MESSAGE,
+  OPENAI_MODEL_UNAVAILABLE_MESSAGE,
+  OPENAI_OCR_MODEL_TEXT_ONLY_MESSAGE,
+  OPENAI_SETTINGS_INCOMPLETE_MESSAGE,
+  saveAiSettings,
   saveGeminiApiKey,
   saveGoogleChatWebhookSettings,
 } from './settings';
@@ -27,10 +33,25 @@ describe('管理者設定(app_settings)', () => {
   /** Gemini での確認の結果(既定は使えるキー)と、確認したキー。 */
   let verification: AiApiKeyVerification;
   let verifiedKeys: string[];
+  /** OpenAI での確認の結果(既定は使えるキー。id は新しい順)と、確認したキー。 */
+  let openAiVerification: AiApiKeyVerification;
+  let openAiVerifiedKeys: string[];
 
   beforeEach(() => {
     verification = { ok: true, models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] };
     verifiedKeys = [];
+    openAiVerification = {
+      ok: true,
+      models: [
+        'gpt-5.4-mini',
+        'gpt-5.4-mini-2026-03-17',
+        'gpt-5.4',
+        'o3-mini',
+        'whisper-1',
+        'gpt-6-sol-healthcare',
+      ],
+    };
+    openAiVerifiedKeys = [];
     ctx = createTestContext();
     otherTenantId = ctx.db.addTenant({ slug: 'other' }).id;
     actor = { tenantId: ctx.tenantId, staffId: '00000000-0000-7000-8000-0000000000aa', role: 'admin' };
@@ -43,6 +64,12 @@ describe('管理者設定(app_settings)', () => {
         async verifyApiKey(apiKey) {
           verifiedKeys.push(apiKey);
           return verification;
+        },
+      },
+      openAiKeyVerifier: {
+        async verifyApiKey(apiKey) {
+          openAiVerifiedKeys.push(apiKey);
+          return openAiVerification;
         },
       },
     };
@@ -58,6 +85,7 @@ describe('管理者設定(app_settings)', () => {
     };
     return {
       geminiApiKey: plain('gemini_api_key'),
+      openAiApiKey: plain('openai_api_key'),
       report: plain('gchat_report_webhook'),
       receipt: plain('gchat_receipt_webhook'),
     };
@@ -69,6 +97,11 @@ describe('管理者設定(app_settings)', () => {
     expect(await getAdminSettings(deps, actor)).toEqual({
       geminiApiKey: '',
       geminiApiKeySet: false,
+      aiProvider: 'gemini',
+      openAiApiKey: '',
+      openAiApiKeySet: false,
+      openAiReportModel: null,
+      openAiOcrModel: null,
       gchatReportWebhookUrl: '',
       gchatReportWebhookUrlSet: false,
       gchatReceiptWebhookUrl: '',
@@ -364,6 +397,227 @@ describe('管理者設定(app_settings)', () => {
         level: 'ERROR',
         action: 'notification.gchat.failed',
         details: { channel: 'report', error: 'notifier_error' },
+      });
+    });
+  });
+
+  describe('使うAI(OpenAI)の設定', () => {
+    const OPENAI_KEY = 'sk-proj-ExampleOpenAiKey9876';
+    const openAiSettings = {
+      provider: 'openai',
+      openAiApiKey: OPENAI_KEY,
+      openAiReportModel: 'gpt-5.4-mini',
+      openAiOcrModel: 'gpt-5.4',
+    } as const;
+    /** 投げられた DomainError(投げなければ失敗)。 */
+    const rejected = async (promise: Promise<unknown>) => {
+      const error = await promise.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      if (!isDomainError(error)) throw new Error('DomainError が投げられていない');
+      return error;
+    };
+
+    it('一覧は入力中のキーで読み、文章向けのモデルに絞り、領収書用は画像を読めるものだけにする', async () => {
+      expect(await listOpenAiModelsForAdmin(deps, actor, OPENAI_KEY)).toEqual({
+        models: ['gpt-5.4-mini', 'gpt-5.4', 'o3-mini'],
+        ocrModels: ['gpt-5.4-mini', 'gpt-5.4'],
+      });
+      expect(openAiVerifiedKeys).toEqual([OPENAI_KEY]);
+    });
+
+    it('一覧はキーを省略・伏せ字のままなら保存済みのキーで読み、キーが無ければ 400', async () => {
+      const missing = await rejected(listOpenAiModelsForAdmin(deps, actor, undefined));
+      expect([missing.code, missing.fields]).toEqual(['validation_failed', { apiKey: expect.any(String) }]);
+      await saveAiSettings(deps, actor, openAiSettings);
+      openAiVerifiedKeys = [];
+      await listOpenAiModelsForAdmin(deps, actor, '••••••••9876');
+      await listOpenAiModelsForAdmin(deps, actor, '');
+      expect(openAiVerifiedKeys).toEqual([OPENAI_KEY, OPENAI_KEY]);
+    });
+
+    it('一覧はキーを断られたら 400(fields.apiKey)、つながらなければ 502 で、どちらも WARN を残す', async () => {
+      openAiVerification = { ok: false, reason: 'key_rejected', httpStatus: 401 };
+      const keyError = await rejected(listOpenAiModelsForAdmin(deps, actor, OPENAI_KEY));
+      expect([keyError.code, Object.keys(keyError.fields ?? {})]).toEqual(['validation_failed', ['apiKey']]);
+      openAiVerification = { ok: false, reason: 'timeout' };
+      expect((await rejected(listOpenAiModelsForAdmin(deps, actor, OPENAI_KEY))).code).toBe(
+        'upstream_unavailable',
+      );
+      expect(
+        appLog.entries.filter((e) => e.action === 'settings.openai_models.list_failed').map((e) => e.details),
+      ).toEqual([{ reason: 'key_rejected', httpStatus: 401 }, { reason: 'timeout' }]);
+    });
+
+    it('OpenAI を選んで保存すると、キーは暗号化して保存し、AI とモデルを変え、SECURITY と INFO を残す', async () => {
+      expect(await saveAiSettings(deps, actor, openAiSettings)).toMatchObject({ ok: true, changed: true });
+      expect((await stored()).openAiApiKey).toBe(OPENAI_KEY);
+      expect(openAiVerifiedKeys).toEqual([OPENAI_KEY]);
+      const view = await getAdminSettings(deps, actor);
+      expect(view).toMatchObject({
+        aiProvider: 'openai',
+        openAiApiKey: '••••••••9876',
+        openAiApiKeySet: true,
+        openAiReportModel: 'gpt-5.4-mini',
+        openAiOcrModel: 'gpt-5.4',
+      });
+      expect(JSON.stringify(view)).not.toContain(OPENAI_KEY);
+      expect(
+        appLog.entries.filter((e) => e.action.startsWith('settings.')).map((e) => [e.level, e.action]),
+      ).toEqual([
+        ['SECURITY', 'settings.openai_api_key.changed'],
+        ['INFO', 'settings.ai.changed'],
+      ]);
+      expect(JSON.stringify(appLog.entries)).not.toContain(OPENAI_KEY);
+    });
+
+    it('同じ内容(伏せ字のままのキー)なら「変更ありません」で、確かめの問い合わせもしない', async () => {
+      await saveAiSettings(deps, actor, openAiSettings);
+      openAiVerifiedKeys = [];
+      expect(
+        await saveAiSettings(deps, actor, { ...openAiSettings, openAiApiKey: '••••••••9876' }),
+      ).toMatchObject({ ok: true, changed: false });
+      expect(await saveAiSettings(deps, actor, { provider: 'openai' })).toMatchObject({ changed: false });
+      expect(openAiVerifiedKeys).toEqual([]);
+    });
+
+    it('Gemini に戻すときは問い合わせず、OpenAI のキーとモデルは残す', async () => {
+      await saveAiSettings(deps, actor, openAiSettings);
+      openAiVerifiedKeys = [];
+      expect(await saveAiSettings(deps, actor, { provider: 'gemini' })).toMatchObject({ changed: true });
+      expect(openAiVerifiedKeys).toEqual([]);
+      expect(await getAdminSettings(deps, actor)).toMatchObject({
+        aiProvider: 'gemini',
+        openAiApiKeySet: true,
+        openAiReportModel: 'gpt-5.4-mini',
+      });
+    });
+
+    it('OpenAI を選ぶのにキーかモデルが無い・領収書用に画像を読めないモデル・空のキーは 400 で何も保存しない', async () => {
+      const incomplete = await rejected(
+        saveAiSettings(deps, actor, {
+          provider: 'openai',
+          openAiApiKey: OPENAI_KEY,
+          openAiReportModel: 'gpt-5.4-mini',
+        }),
+      );
+      expect([incomplete.message, incomplete.fields]).toEqual([
+        OPENAI_SETTINGS_INCOMPLETE_MESSAGE,
+        { openAiOcrModel: OPENAI_SETTINGS_INCOMPLETE_MESSAGE },
+      ]);
+      const textOnly = await rejected(
+        saveAiSettings(deps, actor, { ...openAiSettings, openAiOcrModel: 'o3-mini' }),
+      );
+      expect(textOnly.fields).toEqual({ openAiOcrModel: OPENAI_OCR_MODEL_TEXT_ONLY_MESSAGE });
+      const badName = await rejected(
+        saveAiSettings(deps, actor, { ...openAiSettings, openAiReportModel: 'gpt 5' }),
+      );
+      expect(Object.keys(badName.fields ?? {})).toEqual(['openAiReportModel']);
+      expect((await stored()).openAiApiKey).toBe('');
+      expect((await getAdminSettings(deps, actor)).aiProvider).toBe('gemini');
+
+      await saveAiSettings(deps, actor, openAiSettings);
+      const emptied = await rejected(saveAiSettings(deps, actor, { ...openAiSettings, openAiApiKey: '  ' }));
+      expect(emptied.fields).toEqual({ openAiApiKey: OPENAI_KEY_EMPTY_MESSAGE });
+      expect((await stored()).openAiApiKey).toBe(OPENAI_KEY);
+      expect(
+        appLog.entries.filter((e) => e.action === 'settings.ai.save_rejected').map((e) => e.details?.reason),
+      ).toEqual(['incomplete', 'ocr_model_text_only', 'invalid_model_name', 'empty']);
+    });
+
+    it('選んだモデルがそのキーの一覧に無い・キーを断られた・つながらないときは保存しない', async () => {
+      const unavailable = await rejected(
+        saveAiSettings(deps, actor, { ...openAiSettings, openAiReportModel: 'gpt-9-unknown' }),
+      );
+      expect(unavailable.fields).toEqual({ openAiReportModel: OPENAI_MODEL_UNAVAILABLE_MESSAGE });
+      // 一覧にあっても、画面の一覧に出さないモデル(音声向け等)は API を直接呼んでも保存しない
+      const notSelectable = await rejected(
+        saveAiSettings(deps, actor, { ...openAiSettings, openAiReportModel: 'whisper-1' }),
+      );
+      expect(notSelectable.fields).toEqual({ openAiReportModel: OPENAI_MODEL_UNAVAILABLE_MESSAGE });
+      openAiVerification = { ok: false, reason: 'key_rejected', httpStatus: 401 };
+      const keyError = await rejected(saveAiSettings(deps, actor, openAiSettings));
+      expect([keyError.code, Object.keys(keyError.fields ?? {})]).toEqual([
+        'validation_failed',
+        ['openAiApiKey'],
+      ]);
+      openAiVerification = { ok: false, reason: 'unreachable', httpStatus: 503 };
+      expect((await rejected(saveAiSettings(deps, actor, openAiSettings))).code).toBe('upstream_unavailable');
+      expect((await stored()).openAiApiKey).toBe('');
+      expect((await getAdminSettings(deps, actor)).aiProvider).toBe('gemini');
+      expect(
+        appLog.entries.filter((e) => e.action === 'settings.openai_key.verify_failed').map((e) => e.details),
+      ).toEqual([
+        { reason: 'key_rejected', httpStatus: 401 },
+        { reason: 'unreachable', httpStatus: 503 },
+      ]);
+    });
+
+    describe('OpenAI を選んだテナントの日報AI・領収書の読み取り', () => {
+      const created: unknown[] = [];
+      const calls: { kind: string; model: string | undefined }[] = [];
+      const openAiPort = (options: {
+        reportModel: string | null;
+        ocrModel: string | null;
+      }): ReportAiPort => ({
+        hasApiKey: true,
+        fixedModels: { report: options.reportModel, ocr: options.ocrModel },
+        async generateDailyReport(input) {
+          calls.push({ kind: 'daily', model: input.model });
+          return { warnings: ['API Error'], internal: '失敗', customer: '', retryable: false };
+        },
+        async generateAccidentReport() {
+          return { error: 'unused' };
+        },
+        async extractReceiptAmount(input) {
+          calls.push({ kind: 'ocr', model: input.model });
+          return { amount: '', storeName: '', receiptDate: '', error: '失敗', retryable: true };
+        },
+      });
+      const aiDepsOf = (): ReportAiDeps => ({
+        uow: ctx.uow,
+        secretBox: ctx.secretBox,
+        appLog,
+        reportAi: (({ fixedModels: _fixed, ...port }) => port)(
+          openAiPort({ reportModel: null, ocrModel: null }),
+        ),
+        reportAiFactory: {
+          create: (options) => {
+            created.push(options);
+            if (options.provider !== 'openai') throw new Error('gemini を組み立てた');
+            return openAiPort(options);
+          },
+        },
+      });
+      beforeEach(async () => {
+        created.length = 0;
+        calls.length = 0;
+        await saveAiSettings(deps, actor, openAiSettings);
+      });
+
+      it('保存したキーとモデルで組み立て、選んだモデル1つだけを試す(画面が別のモデルを指定したら 400)', async () => {
+        const aiDeps = aiDepsOf();
+        expect(await listReportModels(aiDeps, actor)).toEqual(['gpt-5.4-mini']);
+        expect(created[0]).toEqual({
+          provider: 'openai',
+          apiKey: OPENAI_KEY,
+          reportModel: 'gpt-5.4-mini',
+          ocrModel: 'gpt-5.4',
+        });
+        const customerId = await ctx.addCustomer('田中 花子');
+        const result = await generateDailyReportDraft(aiDeps, actor, { text: 'メモ', customerId });
+        expect([result.ai.model, result.ai.retryable]).toEqual(['gpt-5.4-mini', false]);
+        const error = await rejected(
+          generateDailyReportDraft(aiDeps, actor, { text: 'メモ', customerId, model: 'gemini-2.5-flash' }),
+        );
+        expect(error.reason).toBe('model_not_allowed');
+        expect(calls).toEqual([{ kind: 'daily', model: 'gpt-5.4-mini' }]);
+      });
+
+      it('領収書は領収書用のモデルを1回だけ使う(試し直せる失敗でも次のモデルは無い)', async () => {
+        await extractReceiptAmount(aiDepsOf(), actor, 'data:image/jpeg;base64,AAAA');
+        expect(calls).toEqual([{ kind: 'ocr', model: 'gpt-5.4' }]);
       });
     });
   });
