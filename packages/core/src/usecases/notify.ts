@@ -1,4 +1,4 @@
-import type { AppLogPort } from '../ports/appLog';
+import type { AppLogEntry, AppLogPort } from '../ports/appLog';
 import type { NotificationChannel, NotifierPort, NotifyResult } from '../ports/notifier';
 
 export interface NotifyDeps {
@@ -16,7 +16,9 @@ export async function notifyWithLog(
   channel: NotificationChannel,
   text: string,
   actorStaffId: string | null,
+  logContext: Pick<AppLogEntry, 'requestId' | 'ip' | 'userAgent' | 'targetStaffId' | 'details'> = {},
 ): Promise<void> {
+  const { details, ...meta } = logContext;
   let result: NotifyResult;
   try {
     result = await deps.notifier.notify(tenantId, channel, text);
@@ -30,7 +32,8 @@ export async function notifyWithLog(
       level: 'WARN',
       action: 'notification.gchat.not_configured',
       actorStaffId,
-      details: { channel },
+      details: { ...details, channel },
+      ...meta,
     });
   } else if (result.status === 'failed') {
     await deps.appLog.write({
@@ -38,7 +41,8 @@ export async function notifyWithLog(
       level: 'ERROR',
       action: 'notification.gchat.failed',
       actorStaffId,
-      details: { channel, httpStatus: result.httpStatus ?? null, error: result.error },
+      details: { ...details, channel, httpStatus: result.httpStatus ?? null, error: result.error },
+      ...meta,
     });
   }
 }

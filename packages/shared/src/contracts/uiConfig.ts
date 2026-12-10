@@ -27,5 +27,10 @@ export const uiConfigResponseSchema = z.object({
    * あればその文言、無ければ EDUCATION_LEVEL_DEFINITIONS。
    */
   educationLevels: educationLevelDefinitionSchema,
+  /**
+   * 保護者に送る文の最後(AIの文とスタッフの苗字のあと)に画面が付ける定型文(AIプロンプト
+   * daily_report.customer_footer)。空文字なら何も付けない。
+   */
+  customerReportFooter: z.string(),
 });
 export type UiConfigResponse = z.infer<typeof uiConfigResponseSchema>;

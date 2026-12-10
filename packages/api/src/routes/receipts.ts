@@ -183,7 +183,24 @@ export function createReceiptRoutes(container: Container) {
     );
     if (limited) return limited;
     const body = await parseJsonBody(c, uploadReceiptsRequestSchema);
-    if (!body.ok) return body.response;
+    if (!body.ok) {
+      const actor = actorOf(c);
+      await container.appLog.write({
+        tenantId: actor.tenantId,
+        level: 'WARN',
+        action: 'receipt.upload_failed',
+        actorStaffId: actor.staffId,
+        details: {
+          stage: 'request_validation',
+          reason: 'invalid_body',
+          uploadedCount: 0,
+          storedImageCount: 0,
+          databaseStatus: 'not_started',
+        },
+        ...actor.meta,
+      });
+      return body.response;
+    }
     const { data } = body;
     const summary = await uploadReceipts(container, actorOf(c), {
       requestedStaffId: data.staffId,

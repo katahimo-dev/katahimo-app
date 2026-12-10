@@ -27,3 +27,4 @@ export * from './defaults/assessments';
 export * from './defaults/demo';
 export * from './defaults/passwordPolicy';
 export * from './geo/latLng';
+export * from './receipts/receiptDateRange';

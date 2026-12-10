@@ -1,4 +1,4 @@
-import { isPsiAlert } from '@katahimo/shared';
+import { formatZonedDateTime, isPsiAlert } from '@katahimo/shared';
 import {
   addIsoDays,
   buildAccidentHistoryInternalText,
@@ -14,7 +14,6 @@ import {
   decodeHistoryCursor,
   encodeHistoryCursor,
   forbidden,
-  formatJstDateTimeShort,
   invalid,
   newId,
   notFound,
@@ -614,7 +613,7 @@ export interface HistoryItem {
   type: 'daily' | 'accident';
   id: string;
   occurredAtIso: string;
-  /** 表示用 'yyyy/MM/dd HH:mm'。GAS版 getCustomerReports の fmt() と同じ書式。 */
+  /** 表示用 'yyyy/MM/dd HH:mm'(テナントのタイムゾーン)。 */
   timestamp: string;
   staff: string;
   original: string;
@@ -652,7 +651,7 @@ export async function getCustomerHistory(
   const after = cursor ? decodeHistoryCursor(cursor) : null;
   if (cursor && !after)
     throw invalid('続きの位置(before)が正しくありません', { before: '続きの位置が正しくありません' });
-  const { rows, staffNames } = await deps.uow.run(actor.tenantId, async (r) => {
+  const { rows, staffNames, timeZone } = await deps.uow.run(actor.tenantId, async (r) => {
     const rows = await r.careRecords.listByCustomer(customerId, after, limit + 1);
     const staffIds = [...new Set(rows.map((row) => row.authorStaffId))];
     const staffNames = new Map<string, string>();
@@ -660,7 +659,7 @@ export async function getCustomerHistory(
       const staff = await r.staff.findById(id);
       if (staff) staffNames.set(id, staff.displayName);
     }
-    return { rows, staffNames };
+    return { rows, staffNames, timeZone: (await r.tenant()).timezone };
   });
   const page = rows.slice(0, limit);
   const items: HistoryItem[] = [];
@@ -669,7 +668,7 @@ export async function getCustomerHistory(
     const base = {
       id: row.id,
       occurredAtIso: row.occurredAt.toISOString(),
-      timestamp: formatJstDateTimeShort(row.occurredAt),
+      timestamp: formatZonedDateTime(row.occurredAt, timeZone).slice(0, 16).replaceAll('-', '/'),
       staff: staffNames.get(row.authorStaffId) ?? '',
     };
     if (body.recordType === 'daily_report') {

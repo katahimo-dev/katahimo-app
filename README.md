@@ -59,3 +59,15 @@ winget install --id Bitwarden.BWS --exact      # bws CLI(初回のみ)
 - 変更履歴は `CHANGELOG.md`(`## [Ver. x.y.z] - 日付`)。
 - APIキー・秘密鍵・トークン・パスワードはソースに書かない(ローカルは Bitwarden Secrets Manager、本番は Secret Manager)。
 - コードコメント・資料・README・CHANGELOG・コミットメッセージは日本語。
+
+---
+
+## 開発環境・キャッシュ集約メモ（ディスク容量節約）
+
+この開発 PC では、`node_modules` やビルド中間ファイルの肥大化を防ぐため、以下の共通キャッシュ設定を使用しています。
+
+### Node.js / `pnpm`
+- 依存パッケージは `pnpm install` を使用します（`node_modules` の実体は共通ストアからハードリンクされます）。
+- 共通ストア先：`C:\Work\.pnpm-store`（`pnpm config set store-dir C:\Work\.pnpm-store --global` で設定済み）。
+- `D:` ドライブ上でハードリンク共有を効かせたい場合は、同一ドライブのストアを指定してインストールします（例：`pnpm install --store-dir D:\.pnpm-store`）。
+- 未使用パッケージの掃除：`pnpm store prune`

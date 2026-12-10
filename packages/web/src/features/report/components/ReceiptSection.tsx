@@ -13,11 +13,14 @@ import { cx } from './cx';
  */
 export function ReceiptSection({
   hidden,
+  sentWithReport = false,
   receipts,
   onSend,
   onEdited,
 }: {
   hidden: boolean;
+  /** 日報の中に出す(日報の保存でも、残っている写真を一緒に送る)。お客様の指定なしの領収書では false */
+  sentWithReport?: boolean;
   receipts: ReceiptsController;
   onSend: () => void;
   /** 入力が変わった(GAS版はダイアログ内のどの入力でも markDirty していた) */
@@ -60,6 +63,9 @@ export function ReceiptSection({
           {receipts.sending ? '送っています…' : 'この領収書を送る'}
         </button>
       </div>
+      {sentWithReport && receipts.images.length > 0 && (
+        <p className="mb-2 text-sm text-gray-600">日報を保存すると、ここにある領収書も一緒に送ります</p>
+      )}
       <div
         id="receiptDuplicateWarning"
         className={cx(
@@ -224,6 +230,11 @@ function ReceiptImageCard({
           title="レシートの日付（自動で読み取ります。直せます）"
           className="w-full min-h-11 p-2 text-sm border border-blue-300 rounded-xl text-center focus:ring-1 focus:ring-blue-500 bg-blue-50 font-bold"
         />
+        {image.dateNotice ? (
+          <p role="alert" className="text-sm text-red-700 font-bold text-left px-1 mt-1 leading-snug">
+            {image.dateNotice}
+          </p>
+        ) : null}
       </div>
       <div className="w-full px-1">
         <input

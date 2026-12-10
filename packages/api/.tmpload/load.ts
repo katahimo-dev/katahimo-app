@@ -4,7 +4,8 @@ import { parseReportAiWorkbook } from '@katahimo/core/domain';
 import { readReportAiWorkbook } from '../src/export/reportAiWorkbook';
 
 const [file, base, slug, email, password, mode] = process.argv.slice(2);
-if (!file || !base || !slug || !email || !password) throw new Error('args: file base slug email password [apply]');
+if (!file || !base || !slug || !email || !password)
+  throw new Error('args: file base slug email password [apply]');
 const apply = mode === 'apply';
 
 const sheets = await readReportAiWorkbook(readFileSync(file));
@@ -33,15 +34,17 @@ async function call(method: string, path: string, body?: unknown) {
   return JSON.parse(text);
 }
 
-const counts = (m: Record<string, unknown[]>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.length]));
+const counts = (m: Record<string, unknown[]>) =>
+  Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.length]));
 
 const cur = await call('GET', '');
 console.log('現在:', counts(cur));
 if (cur.ageBands.length > 0) {
   console.log(
     '既存の年齢帯:',
-    cur.ageBands.map((b: { label: string; ageFromMonths: number; ageToMonths: number }) =>
-      `${b.label}[${b.ageFromMonths},${b.ageToMonths})`,
+    cur.ageBands.map(
+      (b: { label: string; ageFromMonths: number; ageToMonths: number }) =>
+        `${b.label}[${b.ageFromMonths},${b.ageToMonths})`,
     ),
   );
 }

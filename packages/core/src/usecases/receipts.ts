@@ -1,11 +1,18 @@
 import { createHash } from 'node:crypto';
-import { parseReceiptAmountYen, RECEIPT_IMAGE_MAX_BYTES, RECEIPT_MAX_IMAGES } from '@katahimo/shared';
+import {
+  classifyReceiptBusinessDate,
+  formatZonedDateTime,
+  parseReceiptAmountYen,
+  RECEIPT_IMAGE_MAX_BYTES,
+  RECEIPT_MAX_IMAGES,
+} from '@katahimo/shared';
 import {
   buildReceiptDedupeKey,
   buildReceiptNotificationText,
   canCheckReceiptDuplicate,
   DomainError,
   decodeReceiptImage,
+  errorLogDetails,
   invalid,
   isAdminRole,
   newId,
@@ -19,7 +26,7 @@ import {
   yearMonthOf,
   zonedBusinessDate,
 } from '../domain';
-import type { AppLogPort } from '../ports/appLog';
+import type { AppLogEntry, AppLogPort } from '../ports/appLog';
 import type { NotifierPort } from '../ports/notifier';
 import type { StoragePort } from '../ports/storage';
 import type { TenantRepositories, UnitOfWorkPort } from '../ports/unitOfWork';
@@ -79,6 +86,10 @@ export interface UploadReceiptsSummary {
 }
 
 const INVALID_IMAGE_MESSAGE = '領収書画像の形式が正しくないか、大きすぎます(JPEG・PNG・WebP、1枚1.5MBまで)。';
+
+function imageLogIds(image: { index: number; receiptId: string; fileId: string }) {
+  return { imageIndex: image.index, receiptId: image.receiptId, fileId: image.fileId };
+}
 
 /**
  * 締め済みの月の日付の領収書を登録しようとしたときの案内(yearMonth は 'YYYY-MM')。締めの解除は運用担当者が
@@ -155,22 +166,60 @@ export async function uploadReceipts(
   actor: Actor,
   input: UploadReceiptsInput,
 ): Promise<UploadReceiptsSummary> {
-  if (input.images.length === 0) throw invalid('領収書画像がありません。');
-  if (input.images.length > RECEIPT_MAX_IMAGES)
-    throw invalid(`領収書画像は${RECEIPT_MAX_IMAGES}枚までです。`);
-  const decoded = input.images.map((img, index) => {
-    const result = decodeReceiptImage(img.data, RECEIPT_IMAGE_MAX_BYTES);
-    if (!result.ok) {
-      throw invalid(
-        INVALID_IMAGE_MESSAGE,
-        { [`images.${index}.data`]: INVALID_IMAGE_MESSAGE },
-        result.reason,
-      );
-    }
-    return result;
-  });
   const tenantId = actor.tenantId;
   const staffId = resolveTargetStaffId(actor, input.requestedStaffId);
+  const uploadId = newId();
+  const log = (level: AppLogEntry['level'], action: string, details: Record<string, unknown>) =>
+    deps.appLog.write({
+      tenantId,
+      level,
+      action,
+      actorStaffId: actor.staffId,
+      targetStaffId: staffId === actor.staffId ? null : staffId,
+      details: {
+        uploadBatchId: uploadId,
+        customerId: input.customerId,
+        imageCount: input.images.length,
+        ...details,
+      },
+      ...actor.meta,
+    });
+  const logFailure = (error: unknown, stage: string, details: Record<string, unknown>) =>
+    log(error instanceof DomainError ? 'WARN' : 'ERROR', 'receipt.upload_failed', {
+      stage,
+      uploadedCount: 0,
+      duplicateCount: 0,
+      ...errorLogDetails(error),
+      ...details,
+    });
+  await log('INFO', 'receipt.upload_received', { standalone: !input.customerId });
+
+  let decoded: Array<Extract<ReturnType<typeof decodeReceiptImage>, { ok: true }>>;
+  let validatingIndex: number | null = null;
+  try {
+    if (input.images.length === 0) throw invalid('領収書画像がありません。');
+    if (input.images.length > RECEIPT_MAX_IMAGES)
+      throw invalid(`領収書画像は${RECEIPT_MAX_IMAGES}枚までです。`);
+    decoded = input.images.map((img, index) => {
+      validatingIndex = index;
+      const result = decodeReceiptImage(img.data, RECEIPT_IMAGE_MAX_BYTES);
+      if (!result.ok) {
+        throw invalid(
+          INVALID_IMAGE_MESSAGE,
+          { [`images.${index}.data`]: INVALID_IMAGE_MESSAGE },
+          result.reason,
+        );
+      }
+      return result;
+    });
+  } catch (error) {
+    await logFailure(error, 'validate_images', {
+      imageIndex: validatingIndex,
+      storedImageCount: 0,
+      databaseStatus: 'not_started',
+    });
+    throw error;
+  }
 
   const seenKeys = new Set<string>();
   const withKeys = input.images.map((img, index) => {
@@ -203,54 +252,121 @@ export async function uploadReceipts(
   });
 
   // 締めた月に登録する誤りは、画像を保存する前に断る(登録のトランザクションの中でも確かめ直す)
-  const refuseLockedPeriod = async (yearMonth: string, imageCount: number): Promise<never> => {
-    await deps.appLog.write({
-      tenantId,
-      level: 'WARN',
-      action: 'receipt.upload_refused',
-      actorStaffId: actor.staffId,
-      targetStaffId: staffId === actor.staffId ? null : staffId,
-      details: { customerId: input.customerId, imageCount, yearMonth, reason: 'period_locked' },
-      ...actor.meta,
+  const refuseLockedPeriod = async (yearMonth: string, details: Record<string, unknown>): Promise<never> => {
+    await log('WARN', 'receipt.upload_refused', {
+      yearMonth,
+      reason: 'period_locked',
+      uploadedCount: 0,
+      duplicateCount: 0,
+      ...details,
     });
     throw new DomainError('locked', periodLockedMessage(yearMonth, actor.role), undefined, 'period_locked');
   };
   const receiptedAts = withKeys.map((c) => c.receiptedAt);
-  const lockedBeforeStoring = await deps.uow.run(tenantId, (r) => firstLockedMonth(r, staffId, receiptedAts));
-  if (lockedBeforeStoring) await refuseLockedPeriod(lockedBeforeStoring, withKeys.length);
+  let lockedBeforeStoring: string | null;
+  try {
+    lockedBeforeStoring = await deps.uow.run(tenantId, (r) => firstLockedMonth(r, staffId, receiptedAts));
+  } catch (error) {
+    await logFailure(error, 'check_period', { storedImageCount: 0, databaseStatus: 'not_started' });
+    throw error;
+  }
+  if (lockedBeforeStoring)
+    await refuseLockedPeriod(lockedBeforeStoring, {
+      stage: 'check_period',
+      storedImageCount: 0,
+      databaseStatus: 'not_started',
+    });
 
-  const stored = await Promise.all(
-    withKeys.map(async (c) => {
-      const image = decoded[c.index] as Extract<(typeof decoded)[number], { ok: true }>;
-      const storageKey = `${tenantId}/receipts/${c.fileId}.${image.extension}`;
-      await deps.storage.put(storageKey, image.contentType, image.bytes);
-      return { ...c, image, storageKey };
+  const stored = withKeys.map((c) => {
+    const image = decoded[c.index] as (typeof decoded)[number];
+    const storageKey = `${tenantId}/receipts/${c.fileId}.${image.extension}`;
+    return { ...c, image, storageKey };
+  });
+  const deleteImages = async (
+    images: typeof stored,
+    reason: 'storage_failed' | 'transaction_failed' | 'duplicate',
+  ) => {
+    const results = await Promise.all(
+      images.map(async (c) => {
+        try {
+          await deps.storage.delete(c.storageKey);
+          return null;
+        } catch (error) {
+          return { ...imageLogIds(c), ...errorLogDetails(error) };
+        }
+      }),
+    );
+    const failedImages = results.filter((result) => result !== null);
+    const cleanup = {
+      attemptedCount: images.length,
+      deletedCount: images.length - failedImages.length,
+      failedImages,
+    };
+    if (failedImages.length > 0) {
+      await log('ERROR', 'receipt.upload_cleanup_failed', {
+        stage: 'delete_images',
+        reason,
+        databaseStatus:
+          reason === 'duplicate' ? 'committed' : reason === 'storage_failed' ? 'not_started' : 'rolled_back',
+        cleanup,
+      });
+    }
+    return cleanup;
+  };
+  // 全保存の完了を待ってから補償する。失敗応答でも画像が置かれた可能性があるため、試みたキーを全て消す。
+  const storageResults = await Promise.allSettled(
+    stored.map(async (c) => {
+      await deps.storage.put(c.storageKey, c.image.contentType, c.image.bytes);
     }),
   );
-  const uploadId = newId();
+  const failedStorageIndex = storageResults.findIndex((result) => result.status === 'rejected');
+  if (failedStorageIndex >= 0) {
+    const cleanup = await deleteImages(stored, 'storage_failed');
+    const error: unknown = (storageResults[failedStorageIndex] as PromiseRejectedResult).reason;
+    await logFailure(error, 'store_images', {
+      imageIndex: failedStorageIndex,
+      storedImageCount: storageResults.filter((result) => result.status === 'fulfilled').length,
+      failedImages: storageResults.flatMap((result, index) =>
+        result.status === 'rejected'
+          ? [{ ...imageLogIds(stored[index] as (typeof stored)[number]), ...errorLogDetails(result.reason) }]
+          : [],
+      ),
+      databaseStatus: 'not_started',
+      cleanup,
+    });
+    throw error;
+  }
   const handoffText = input.handoffText.trim();
 
+  let stage = 'lookup_records';
+  let registeringImage: (typeof stored)[number] | null = null;
+  const pendingReceiptIds: string[] = [];
+  const duplicateImageIndexes: number[] = [];
   let outcome: {
     staffName: string;
     customerName: string | null;
     registered: typeof stored;
     duplicates: typeof stored;
+    timeZone: string;
   };
   try {
     outcome = await deps.uow.run(
       tenantId,
       async (r) => {
-        const [staff, customer] = await Promise.all([
+        const [staff, customer, tenant] = await Promise.all([
           r.staff.findById(staffId),
           input.customerId ? r.customers.findById(input.customerId) : Promise.resolve(null),
+          r.tenant(),
         ]);
         if (!staff) throw notFound('スタッフが見つかりません');
         if (input.customerId && !customer) throw notFound('顧客が見つかりません');
         // 確かめてから画像を保存する間に締められていれば登録しない(throw でロールバックし、保存した画像は下の
         // catch で消す)。ここで取る共有ロックはコミットまで持つため、この後に締める処理はこの登録の終わりを待つ
+        stage = 'check_period';
         const lockedMonth = await firstLockedMonth(r, staffId, receiptedAts);
         if (lockedMonth) throw new LockedPeriodFound(lockedMonth);
         const customerNameText = customer ? null : normalizeText(input.customerNameText) || null;
+        stage = 'create_upload';
         await r.receipts.createUpload({
           id: uploadId,
           staffId,
@@ -264,10 +380,13 @@ export async function uploadReceipts(
         // 既存と重複した内容(束の最初の1枚が弾かれたキー)。同じ内容の残りの画像も登録しない
         const duplicateKeys = new Set<string>();
         for (const c of stored) {
+          registeringImage = c;
           if (c.key !== null && duplicateKeys.has(c.key)) {
             duplicates.push(c);
+            duplicateImageIndexes.push(c.index);
             continue;
           }
+          stage = 'write_file_record';
           await r.storedFiles.insert({
             id: c.fileId,
             storageKey: c.storageKey,
@@ -277,6 +396,7 @@ export async function uploadReceipts(
             purpose: 'receipt_image',
             createdBy: actor.staffId,
           });
+          stage = 'write_receipt';
           const inserted = await r.receipts.insertIfNew({
             id: c.receiptId,
             uploadId,
@@ -292,11 +412,15 @@ export async function uploadReceipts(
             dedupePrimary: c.dedupePrimary,
           });
           if (!inserted) {
+            stage = 'remove_duplicate_file_record';
             await r.storedFiles.delete(c.fileId);
             if (c.key !== null) duplicateKeys.add(c.key);
             duplicates.push(c);
+            duplicateImageIndexes.push(c.index);
             continue;
           }
+          pendingReceiptIds.push(c.receiptId);
+          stage = 'enqueue_mirror';
           await r.outbox.enqueue({
             topic: 'mirror.receipt',
             aggregateType: 'receipt',
@@ -305,27 +429,50 @@ export async function uploadReceipts(
           });
           registered.push(c);
         }
+        registeringImage = null;
+        stage = 'commit';
         return {
           staffName: staff.displayName,
           customerName: customer?.displayName ?? customerNameText,
           registered,
           duplicates,
+          timeZone: tenant.timezone,
         };
       },
       { actorId: actor.staffId },
     );
   } catch (error) {
-    await Promise.all(stored.map((c) => deps.storage.delete(c.storageKey).catch(() => undefined)));
-    if (error instanceof LockedPeriodFound) await refuseLockedPeriod(error.yearMonth, stored.length);
+    const cleanup = await deleteImages(stored, 'transaction_failed');
+    const details = {
+      stage,
+      ...(registeringImage ? imageLogIds(registeringImage) : { imageIndex: null }),
+      storedImageCount: stored.length,
+      databaseStatus: 'rolled_back',
+      rolledBackReceiptIds: pendingReceiptIds,
+      rolledBackCount: pendingReceiptIds.length,
+      duplicateCount: duplicateImageIndexes.length,
+      duplicateImageIndexes,
+      cleanup,
+    };
+    if (error instanceof LockedPeriodFound) await refuseLockedPeriod(error.yearMonth, details);
+    await logFailure(error, stage, details);
     throw error;
   }
-  await Promise.all(outcome.duplicates.map((c) => deps.storage.delete(c.storageKey).catch(() => undefined)));
+  const cleanup = await deleteImages(outcome.duplicates, 'duplicate');
 
+  // 通知の日付は登録した領収書日時(テナントのタイムゾーン)。今日から見て未来・1か月より前なら印を付ける
+  const now = currentTime(deps);
+  const today = zonedBusinessDate(now, outcome.timeZone);
+  const zonedMinutes = (at: Date) =>
+    formatZonedDateTime(at, outcome.timeZone).slice(0, 16).replaceAll('-', '/');
   const registeredImages = outcome.registered.map((c) => ({
     amount: normalizeText(c.img.amount == null ? '' : String(c.img.amount)),
     storeName: normalizeText(c.img.storeName),
     companyPaid: c.img.companyPaid === true,
+    receiptTimestamp: zonedMinutes(c.receiptedAt),
+    dateIssue: classifyReceiptBusinessDate(zonedBusinessDate(c.receiptedAt, outcome.timeZone), today),
   }));
+  const outOfRangeDateCount = registeredImages.filter((img) => img.dateIssue !== null).length;
   let message = `領収書を${registeredImages.length}件アップロードしました`;
   if (outcome.duplicates.length > 0) message += `（重複${outcome.duplicates.length}件は登録しませんでした）`;
   if (registeredImages.length > 0) {
@@ -336,28 +483,43 @@ export async function uploadReceipts(
       buildReceiptNotificationText({
         staffName: outcome.staffName,
         customerName: outcome.customerName,
-        receiptTimestamp: input.fallbackTimestamp,
+        sentAt: zonedMinutes(now),
         registeredImages,
         handoffText,
       }),
       actor.staffId,
+      {
+        ...actor.meta,
+        targetStaffId: staffId === actor.staffId ? null : staffId,
+        details: { uploadBatchId: uploadId },
+      },
     );
   }
-  await deps.appLog.write({
-    tenantId,
-    level: 'INFO',
-    action: 'receipt.uploaded',
-    actorStaffId: actor.staffId,
-    targetStaffId: staffId === actor.staffId ? null : staffId,
-    details: {
-      uploadBatchId: uploadId,
-      customerId: input.customerId,
-      standalone: !input.customerId,
-      uploadedCount: registeredImages.length,
-      companyPaidCount: registeredImages.filter((img) => img.companyPaid).length,
-      duplicateCount: outcome.duplicates.length,
-    },
-    ...actor.meta,
+  if (outOfRangeDateCount > 0) {
+    await deps.appLog.write({
+      tenantId,
+      level: 'WARN',
+      action: 'receipt.upload_date_out_of_range',
+      actorStaffId: actor.staffId,
+      targetStaffId: staffId === actor.staffId ? null : staffId,
+      details: {
+        uploadBatchId: uploadId,
+        futureCount: registeredImages.filter((img) => img.dateIssue === 'future').length,
+        tooOldCount: registeredImages.filter((img) => img.dateIssue === 'too_old').length,
+      },
+      ...actor.meta,
+    });
+  }
+  await log('INFO', 'receipt.uploaded', {
+    standalone: !input.customerId,
+    uploadedCount: registeredImages.length,
+    companyPaidCount: registeredImages.filter((img) => img.companyPaid).length,
+    duplicateCount: outcome.duplicates.length,
+    storedImageCount: stored.length,
+    databaseStatus: 'committed',
+    registeredImages: outcome.registered.map(imageLogIds),
+    duplicateImageIndexes: outcome.duplicates.map((c) => c.index),
+    cleanup,
   });
   return {
     message,

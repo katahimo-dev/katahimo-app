@@ -1,12 +1,17 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryKeys } from '../../../api/queryKeys';
 import { receiptsApi } from '../../../api/receipts';
 import { createTestQueryClient, createWrapper, deferred, TEST_USER } from '../../../test/providers';
 import { toastStore } from '../../../ui/toast/toastStore';
 import { resizeImageFile } from '../model/receiptImage';
-import { IMAGE_LOAD_FAILED_MESSAGE, type ReceiptSendContext, useReceipts } from './useReceipts';
+import {
+  IMAGE_LOAD_FAILED_MESSAGE,
+  type ReceiptSendContext,
+  receiptDateConfirmMessage,
+  useReceipts,
+} from './useReceipts';
 
 vi.mock('../../../api/receipts', () => ({ receiptsApi: { ocr: vi.fn(), upload: vi.fn() } }));
 vi.mock('../model/receiptImage', async (importOriginal) => {
@@ -30,10 +35,82 @@ describe('useReceipts', () => {
   let queryClient: QueryClient;
   beforeEach(() => {
     vi.clearAllMocks();
+    // レシートの日付の範囲(1か月前の同じ日〜今日)を決めるため、今日を 2026-09-25(JST)にする
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-25T03:00:00Z'));
     queryClient = createTestQueryClient();
     toastStore.hide();
     resize.mockImplementation(async (f) => `data:image/jpeg;base64,${(f as File).name}`);
     ocr.mockResolvedValue({ result: { amount: 0, storeName: '', receiptDate: '2026/09/25 10:00' } } as never);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('OCRの日付が1か月より前なら年だけ今年に直し、日付欄の下と赤いトーストで知らせる', async () => {
+    ocr.mockResolvedValueOnce({
+      result: { amount: 0, storeName: '', receiptDate: '2015/09/20 12:30' },
+    } as never);
+    const { result } = renderHook(() => useReceipts(SCOPE), { wrapper: createWrapper({ queryClient }) });
+    await act(async () => {
+      await result.current.addFiles([file('a')]);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const [a] = result.current.images;
+    expect(a?.receiptDate).toBe('2026-09-20T12:30');
+    expect(a?.dateNotice).toContain('年を2026年に直しました');
+    expect(toastStore.getState()).toMatchObject({ isError: true });
+    expect(toastStore.getState().message).toContain('年を2026年に直しました');
+  });
+
+  it('手で直した日付は直さず、範囲外なら知らせる。範囲内に戻せば知らせを消す', async () => {
+    const { result } = renderHook(() => useReceipts(SCOPE), { wrapper: createWrapper({ queryClient }) });
+    await act(async () => {
+      await result.current.addFiles([file('a')]);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const id = result.current.images[0]?.id ?? 0;
+    act(() => result.current.updateImage(id, 'receiptDate', '2026-10-01T09:00'));
+    expect(result.current.images[0]).toMatchObject({ receiptDate: '2026-10-01T09:00' });
+    expect(result.current.images[0]?.dateNotice).toContain('未来の日付');
+    act(() => result.current.updateImage(id, 'receiptDate', '2026-09-24T09:00'));
+    expect(result.current.images[0]?.dateNotice).toBeNull();
+  });
+
+  it('範囲外の日付が残っていれば送る前に確かめ、やめたら送らない', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { result } = renderHook(() => useReceipts(SCOPE), { wrapper: createWrapper({ queryClient }) });
+    await act(async () => {
+      await result.current.addFiles([file('a')]);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const id = result.current.images[0]?.id ?? 0;
+    act(() => result.current.updateImage(id, 'receiptDate', '2026-08-01T09:00'));
+    await act(async () => {
+      await result.current.send(ctx);
+    });
+    expect(confirmSpy).toHaveBeenCalledWith(
+      [
+        'レシートの日付が1か月より前か未来になっています。',
+        '1枚目: 2026/08/01 09:00（1か月より前の日付）',
+        '',
+        'この日付のまま送りますか？',
+      ].join('\n'),
+    );
+    expect(upload).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+  });
+
+  it('receiptDateConfirmMessage: 日付がどれも範囲内なら null', () => {
+    expect(
+      receiptDateConfirmMessage([{ receiptDate: '2026-09-25T10:00' }, { receiptDate: '' }], '2026-09-25'),
+    ).toBeNull();
   });
 
   it('縮めている途中の写真も6枚までの数に入れる(続けて選んでも越えない)', async () => {

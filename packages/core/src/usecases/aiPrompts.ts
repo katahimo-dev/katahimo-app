@@ -23,6 +23,20 @@ export interface UiConfigView {
   assessments: AssessmentDefinitions;
   /** 家庭の教育思考★の段階ごとの説明(★1〜5)。 */
   educationLevels: { title: string; levels: EducationLevelDefinition[] };
+  /** 保護者に送る文の最後に付ける定型文(空なら付けない)。 */
+  customerReportFooter: string;
+}
+
+/**
+ * テナントの上書きを反映した本文。空の本文を保存できる key(allowEmpty)は、上書きがあれば空でもそれを使う。
+ * それ以外は空の上書きを既定値として扱う。
+ */
+function effectiveBody(
+  definition: (typeof AI_PROMPT_DEFINITIONS)[number],
+  row: Pick<AiPromptRecord, 'body'> | undefined,
+): string {
+  if (definition.allowEmpty) return row ? row.body : definition.defaultBody;
+  return row?.body || definition.defaultBody;
 }
 
 /**
@@ -41,6 +55,7 @@ export async function getUiConfig(deps: AiPromptDeps, tenantId: string): Promise
     };
   });
   const overrides = new Map(prompts.map((p) => [p.key, p.body]));
+  const rows = new Map(prompts.map((p) => [p.key, p]));
   const risk = {
     ...ASSESSMENT_DEFINITIONS.risk,
     levels: ASSESSMENT_DEFINITIONS.risk.levels.map((level) => {
@@ -66,6 +81,7 @@ export async function getUiConfig(deps: AiPromptDeps, tenantId: string): Promise
     }),
   };
   const body = (key: AiPromptKey) => overrides.get(key) || findAiPromptDefinition(key)?.defaultBody || '';
+  const footerDefinition = findAiPromptDefinition(AI_PROMPT_KEYS.DAILY_REPORT_CUSTOMER_FOOTER);
   return {
     dailyPlaceholder: body(AI_PROMPT_KEYS.DAILY_MEMO_PLACEHOLDER),
     accidentPlaceholder: body(AI_PROMPT_KEYS.ACCIDENT_MEMO_PLACEHOLDER),
@@ -73,6 +89,9 @@ export async function getUiConfig(deps: AiPromptDeps, tenantId: string): Promise
     hiyariPlaceholder: body(AI_PROMPT_KEYS.HIYARI_WRITING_HINT),
     assessments: { risk, es: ASSESSMENT_DEFINITIONS.es },
     educationLevels: education,
+    customerReportFooter: footerDefinition
+      ? effectiveBody(footerDefinition, rows.get(AI_PROMPT_KEYS.DAILY_REPORT_CUSTOMER_FOOTER))
+      : '',
   };
 }
 
@@ -97,9 +116,9 @@ function toView(
     key: definition.key,
     kind: definition.kind,
     label: definition.label,
-    body: row?.body || definition.defaultBody,
+    body: effectiveBody(definition, row),
     defaultBody: definition.defaultBody,
-    customized: Boolean(row?.body),
+    customized: definition.allowEmpty ? row !== undefined : Boolean(row?.body),
     updatedAt: row ? row.updatedAt.toISOString() : null,
     revision,
   };
@@ -148,7 +167,11 @@ export async function updateAiPrompts(
           const definition = findAiPromptDefinition(p.key);
           if (!definition) continue;
           const body = p.body?.trim() ? p.body : '';
-          if (!body || body === definition.defaultBody) {
+          // 空の本文を保存できる key(allowEmpty)は、空文字 = 使わない。null か既定値と同じ本文なら既定値に戻す
+          const resetToDefault = definition.allowEmpty
+            ? p.body === null || body === definition.defaultBody
+            : !body || body === definition.defaultBody;
+          if (resetToDefault) {
             if (current.has(p.key)) {
               await r.aiPrompts.reset(p.key, input.staffId, p.revision);
               reset.push(p.key);

@@ -245,16 +245,46 @@ exceljs は展開した XML の数十倍のメモリを使い、展開して30MB
 INFO `report.<daily|accident>.saved`(他人名義なら `targetStaffId`)。Google Chat の未設定は WARN
 `notification.gchat.not_configured`、送信失敗は ERROR `notification.gchat.failed`(保存は成功のまま)。
 
+`GET /history` の `items[].occurredAtIso` は DB の絶対時刻(UTC の ISO 文字列)、`timestamp` はその時刻を
+テナントのタイムゾーンで整形した `yyyy/MM/dd HH:mm`。日報の保存時の訪問日+開始時刻の解釈と同じ時刻帯を使い、
+固定 JST へ変換しない。事故報告・ヒヤリハットの記録日時は保存時刻のまま。画面は `timestamp` を日付・時刻に分けて表示するだけで、
+端末の時刻帯で再変換しない。DB の保存値・キーセットの順序は変えず、既存の GAS 取込データも書き換えない。
+
 ### 2.7 領収書 `/api/receipts`(`routes/receipts.ts`、全てログイン)
 
 | メソッド・パス | 契約(要求 / 応答) | 応答・エラー |
 | --- | --- | --- |
 | `POST /ocr` | `receiptOcrRequestSchema`(`image` data URL)/ `receiptOcrResponseSchema` | `{ result: { amount, storeName, receiptDate, error? } }`。モデルは Flash-Lite 系をサーバーの中で最大3つ順に試す(1回30秒。05 6章)。画像の形式・大きさの誤りは 400「領収書画像の形式が正しくないか、大きすぎます(JPEG・PNG・WebP、1枚1.5MBまで)。」。回数制限 |
-| `POST /` | `uploadReceiptsRequestSchema`(`staffId?`・`customerId?｜null`・`customerNameText?`(200字)・`images: [{ data, amount?, storeName?, receiptDate?, companyPaid? }]`(1〜6枚。`amount` は1,000万円まで・文字なら20文字まで(超えたら 400「金額は10,000,000円以下で入力してください。」。読めない文字は金額なしで登録)、`storeName` は200文字まで。`companyPaid` は会社負担=お客様に請求しない、既定 `false`、登録の後は変えられない)・`receiptTimestamp?`・`reportDate?`・`startTime?`・`handoffText?`(2000文字まで))/ `uploadReceiptsResponseSchema` | `{ success, message, uploadedCount, duplicateCount, duplicates, uploadBatchId }`。1枚でも画像が不正なら何も保存せず 400(`fields` に `images.<番号>.data`)。重複の判定は取消していない領収書とだけ行い、`companyPaid` は判定に入れない。どれか1枚の領収書日時(フォールバックの後。テナントのタイムゾーンの月)の、名義のスタッフ(`staffId` で他のスタッフを指定したときはそのスタッフ)の出勤簿が締め済み(`attendance_periods`)なら、何も登録せず 400 `locked`「YYYY年M月の出勤簿は締め済みのため、この月の日付の領収書は登録できません。」に続けて、一般スタッフには「領収書の日付を確かめるか、管理者に連絡してください。」、コーディネーターには「領収書の日付を確かめてください。この月に登録する必要があるときは、管理者から運用担当者に締めの解除を依頼してください。」、管理者には「領収書の日付を確かめてください。この月に登録する必要があるときは、運用担当者に締めの解除を依頼してください。」+ WARN `receipt.upload_refused`(`customerId`・`imageCount`・`yearMonth`・`reason: period_locked`)。締めは画像を保存する前に確かめ(断る登録では画像を書かない)、登録のトランザクションの中でも確かめ直す(締めと同じアドバイザリロックを共有で取るため、確かめてから登録するまでに締められない。その間に締められていれば保存した画像を消して同じ 400)。INFO `receipt.uploaded`(`companyPaidCount` つき) |
+| `POST /` | `uploadReceiptsRequestSchema`(`staffId?`・`customerId?｜null`・`customerNameText?`(200字)・`images: [{ data, amount?, storeName?, receiptDate?, companyPaid? }]`(1〜6枚。`amount` は1,000万円まで・文字なら20文字まで(超えたら 400「金額は10,000,000円以下で入力してください。」。読めない文字は金額なしで登録)、`storeName` は200文字まで。`companyPaid` は会社負担=お客様に請求しない、既定 `false`、登録の後は変えられない)・`receiptTimestamp?`・`reportDate?`・`startTime?`・`handoffText?`(2000文字まで))/ `uploadReceiptsResponseSchema` | `{ success, message, uploadedCount, duplicateCount, duplicates, uploadBatchId }`。1枚でも画像が不正なら何も保存せず 400(`fields` に `images.<番号>.data`)。重複の判定は取消していない領収書とだけ行い、`companyPaid` は判定に入れない。どれか1枚の領収書日時(フォールバックの後。テナントのタイムゾーンの月)の、名義のスタッフ(`staffId` で他のスタッフを指定したときはそのスタッフ)の出勤簿が締め済み(`attendance_periods`)なら、何も登録せず 400 `locked`「YYYY年M月の出勤簿は締め済みのため、この月の日付の領収書は登録できません。」に続けて、一般スタッフには「領収書の日付を確かめるか、管理者に連絡してください。」、コーディネーターには「領収書の日付を確かめてください。この月に登録する必要があるときは、管理者から運用担当者に締めの解除を依頼してください。」、管理者には「領収書の日付を確かめてください。この月に登録する必要があるときは、運用担当者に締めの解除を依頼してください。」+ WARN `receipt.upload_refused`(`customerId`・`imageCount`・`yearMonth`・`reason: period_locked`)。締めは画像を保存する前に確かめ(断る登録では画像を書かない)、登録のトランザクションの中でも確かめ直す(締めと同じアドバイザリロックを共有で取るため、確かめてから登録するまでに締められない。その間に締められていれば保存した画像を消して同じ 400)。INFO `receipt.uploaded`(`companyPaidCount` つき)。領収書日時が未来・1か月前の同じ日より前(テナントのタイムゾーン)の領収書も登録する(断らない)が、Google Chat の通知に印を付け、WARN `receipt.upload_date_out_of_range`(`uploadBatchId`・`futureCount`・`tooOldCount`) |
 | `POST /:id/cancel` | `cancelReceiptRequestSchema`(`reason?`: 1行・100文字まで。改行・制御文字は空白にして前後の空白を除き、空なら理由なし。`rowVersion`: 一覧の行の版)/ `cancelReceiptResponseSchema` | `{ receipt }`(取消した後の一覧の行。`cancellation` つき・`cancellable: false`・版が1上がる)。取消は論理削除(行は残し、合計・CSV・今月のまとめ・Excel・重複の判定から外す。スプレッドシートのミラーには送らない)。本人の分、管理者・コーディネーターは他のスタッフの分も(一般スタッフの他人の分は 403 + WARN `receipt.cancel_denied`)。取消せる期間(02 7.1。テナントのタイムゾーンの今日と領収書日時の日付 D で決める: スタッフ・コーディネーターは D+2日まで・同じ月・今日が月の最終日でない、管理者は今月と前の月以前なら常に、D が来月以降なら誰も不可)の外、D の月のそのスタッフの出勤簿が締め済み(締めと同じアドバイザリロックを共有で取って読む。取消の間に締められない)なら 400 `locked` + WARN `receipt.cancel_refused`(`reason`: `deadline_passed`・`month_end`・`other_month`・`future_month`・`period_locked`)。取消した行が同じ内容の重複の判定の代表なら、同じ内容の取消していない行の1つが代表を引き継ぐ(同じトランザクション。その行の版は変わらない)。取消済みは 409(`already_cancelled`)、`rowVersion` が違えば 409。無い・他テナント・ID でない値は 404、要求の形の誤りは 400。取消すと Google Chat(領収書の通知先)に「【領収書取消】」、INFO `receipt.cancelled`(`receiptId`・`uploadBatchId`・`withReason`) |
 
 画像の種類は data URL の申告ではなく中身の先頭バイトで判定する(JPEG・PNG・WebP)。保存の Content-Type・拡張子は判定した種類。
 日時のフォールバック: 画像ごとの `receiptDate`(表記を問わない)→ `receiptTimestamp` → `reportDate` + `startTime` → 登録時刻。`receiptTimestamp`・`reportDate` は実在する 2000〜2100年の日付だけ(外は 400)、`receiptDate` の年がこの範囲の外なら読めない表記と同じく次の候補にする。
+
+登録の診断ログ(全て `Actor.meta` の `requestId` で HTTP の `X-Request-Id`・プロセスログと結び付く):
+
+| 操作コード | レベル | 内容 |
+| --- | --- | --- |
+| `receipt.upload_received` | INFO | 要求の形の検証を通った受付。`uploadBatchId`・`customerId`・`imageCount`・`standalone` |
+| `receipt.uploaded` | INFO | 登録確定。受付件数 `imageCount`、保存成功の画像件数 `storedImageCount`、登録件数 `uploadedCount`、重複件数 `duplicateCount`、会社負担件数 `companyPaidCount`。`registeredImages` に `{ imageIndex, receiptId, fileId }`、`duplicateImageIndexes` に重複の画像番号、`cleanup` に重複画像の削除結果。`databaseStatus: committed` |
+| `receipt.upload_failed` | WARN / ERROR | 入力・対象の誤りは WARN、予期しない障害は ERROR。`stage`・対象の `imageIndex` と採番済みなら `receiptId` / `fileId`、`uploadedCount: 0`、`storedImageCount`、`errorLogDetails` の種類・理由コード。画像保存の失敗は `failedImages` に画像ごとのID・エラー種別/コード。DB の登録中の失敗は `databaseStatus: rolled_back` と `rolledBackReceiptIds` / `rolledBackCount`(確定前に書いた領収書)、画像保存前・途中は `not_started`。画像を保存した後の失敗には `cleanup` |
+| `receipt.upload_refused` | WARN | 締め済みの月による拒否。従来の `yearMonth`・`reason: period_locked` に、`stage`・保存済み画像件数・DB の状態、保存後の拒否なら巻き戻し・削除結果を付ける |
+| `receipt.upload_cleanup_failed` | ERROR | 不要な画像の削除失敗。`stage: delete_images`、`reason: storage_failed｜transaction_failed｜duplicate`、`databaseStatus`、`cleanup`。領収書の登録確定後(`duplicate`)でも登録の成功は変えない |
+
+- `uploadBatchId` は受付時に採番するため、失敗時は対応する DB 行が無い場合がある。全件重複の成功でもログには束IDを残す
+  (応答の `uploadBatchId` は従来どおり `null`)。`imageIndex` は要求の `images` の **0始まり**。特定の画像によらない失敗では省略か `null`。
+  登録途中の失敗の `duplicateCount` / `duplicateImageIndexes` は、失敗までに重複と確認できた分だけ(未処理分は数えない)。
+- `stage` は `request_validation`(JSON/契約)・`validate_images`(画像検証)・`check_period`(締め)・`store_images`(画像保存)・
+  `lookup_records`(スタッフ/顧客)・`create_upload`(束)・`write_file_record`(画像レコード)・`write_receipt`(領収書)・
+  `remove_duplicate_file_record`(重複画像レコードの除去)・`enqueue_mirror`(outbox)・`commit`(トランザクション確定)。
+  JSON/契約の拒否は usecase に入る前なので、束IDや本文由来の情報を残さず `reason: invalid_body` と件数0だけ。
+  未認証・回数制限は従来どおり `receipt.upload.access_denied` / `rate_limit.exceeded`。
+- `cleanup` は `{ attemptedCount, deletedCount, failedImages }`。`deletedCount` は削除要求の成功件数(元から画像が無い場合を含む)、
+  `failedImages` は `{ imageIndex, receiptId, fileId, errorClass, errorCode?, errorReason?, httpStatus? }`。
+  保存が一部で失敗した場合も全保存の完了を待ち、失敗応答の画像も保存されている可能性があるため、今回試みたキーを全て削除する。
+- Google Chat の未設定/失敗ログにも `requestId` と `uploadBatchId` を付ける。操作ログはトランザクション外で、
+  例外を投げない `AppLogPort` に書く。金額・店名・氏名・画像/base64・本文・認証情報・例外の文は `details` に入れない。
+  登録失敗の元例外は再送出し、既存の `onApiError` がプロセスログに記録する。
 
 一覧・画像・CSV(GAS版では管理者が「領収書一覧」シートと Drive で見ていたもの):
 
@@ -268,18 +298,18 @@ INFO `report.<daily|accident>.saved`(他人名義なら `targetStaffId`)。Googl
 
 | メソッド・パス | 権限 | 契約(要求 / 応答) | 応答・ログ |
 | --- | --- | --- | --- |
-| `GET /api/ui-config` | ログイン | — / `uiConfigResponseSchema` | `{ dailyPlaceholder, accidentPlaceholder, accidentHint, hiyariPlaceholder, assessments, educationLevels }`(テナントの上書き → `defaults/aiPrompts.ts`)。PSI の定義・判定基準は日報AIの調整の PSI(段階ごと)があればその文言。`educationLevels` = `{ title, levels: [{ score, label, customerProfile, usage }] }`(★1〜5 の説明): 日報AIの調整の教育思考★(段階ごと)があればその呼称・想定顧客像・教育語の使い方、空の項目と行の無い段階は `EDUCATION_LEVEL_DEFINITIONS`(`defaults/assessments.ts`) |
+| `GET /api/ui-config` | ログイン | — / `uiConfigResponseSchema` | `{ dailyPlaceholder, accidentPlaceholder, accidentHint, hiyariPlaceholder, assessments, educationLevels, customerReportFooter }`(テナントの上書き → `defaults/aiPrompts.ts`)。`customerReportFooter` は保護者に送る文の最後に画面が付ける定型文(`daily_report.customer_footer`。空文字 = 付けない)。PSI の定義・判定基準は日報AIの調整の PSI(段階ごと)があればその文言。`educationLevels` = `{ title, levels: [{ score, label, customerProfile, usage }] }`(★1〜5 の説明): 日報AIの調整の教育思考★(段階ごと)があればその呼称・想定顧客像・教育語の使い方、空の項目と行の無い段階は `EDUCATION_LEVEL_DEFINITIONS`(`defaults/assessments.ts`) |
 | `GET /api/data-version` | ログイン | — / `dataVersionResponseSchema` | `{ dataVersion: '12' }`(`tenant_settings.customer_data_version`) |
 | `GET /api/settings/admin` | 管理者 | — / `adminSettingsResponseSchema` | `{ settings: { geminiApiKey, geminiApiKeySet, gchatReportWebhookUrl, gchatReportWebhookUrlSet, gchatReceiptWebhookUrl, gchatReceiptWebhookUrlSet } }`。秘密値は伏せ字 モデルは自動で選ぶので返さない(モデルの設定の `POST /api/settings/admin/gemini-models`・`/gemini-models/available` は廃止。05 6章) |
 | `POST /api/settings/admin/gemini-key` | 管理者 | `saveGeminiApiKeyRequestSchema`(`apiKey` 500字まで)/ `saveSettingsResponseSchema` | `{ ok, changed, message }`。空・伏せ字の一部だけ書き換えは 400。新しいキーは保存の前に Gemini の ListModels(1ページ、8秒まで)で確かめ、確かめられなければ何も保存しない: キーを断られた(Gemini が 400・401・403)・日報のモデル(Flash / Flash-Lite 系)が一覧に無い → 400 `validation_failed` + `fields.apiKey`、つながらない・5xx・429・時間切れ → 502 `upstream_unavailable`(どちらも WARN `settings.gemini_key.verify_failed`、details は理由コードと HTTP ステータスだけ)。変更なし・空・伏せ字の一部の書き換えは確かめない。SECURITY `settings.gemini_api_key.changed` |
 | `POST /api/settings/admin/gchat-webhooks` | 管理者 | `saveGchatWebhooksRequestSchema`(`reportWebhookUrl?`・`receiptWebhookUrl?`)/ 同上 | 新しい値は `https://chat.googleapis.com/v1/spaces/<space>/messages?…` だけ。SECURITY `settings.gchat_webhooks.changed`、WARN `.save_rejected` |
 | `GET /api/settings/admin/prompts` | 管理者 | — / `aiPromptListResponseSchema` | `{ prompts: [{ key, kind, label, body, defaultBody, customized, updatedAt, revision }] }`。`revision` はキーの最新の版(履歴 `ai_prompt_revisions` の最大値。保存したことが無ければ 0) |
-| `PUT /api/settings/admin/prompts` | 管理者 | `updateAiPromptsRequestSchema`(`prompts: [{ key, body｜null, revision? }]`、本文は2万字まで)/ 同上 | null・空・既定値と同じなら上書きを消す。未知の key が含まれると 400 で何も変えない。`revision` が最新の版と違えば(他の管理者が先に保存した)409 で何も変えない(WARN `settings.ai_prompts.update_rejected`)。INFO `settings.ai_prompts.updated` |
+| `PUT /api/settings/admin/prompts` | 管理者 | `updateAiPromptsRequestSchema`(`prompts: [{ key, body｜null, revision? }]`、本文は2万字まで)/ 同上 | null・空・既定値と同じなら上書きを消す(空の本文を保存できる `daily_report.customer_footer` だけは、空 = 「付けない」として保存し、null か既定値と同じ本文で上書きを消す)。未知の key が含まれると 400 で何も変えない。`revision` が最新の版と違えば(他の管理者が先に保存した)409 で何も変えない(WARN `settings.ai_prompts.update_rejected`)。INFO `settings.ai_prompts.updated` |
 
 同じ値の保存は `changed: false`「変更ありません」でログも残さない。秘密値の伏せ字: APIキーは `••••••••` + 末尾4文字(8文字以下は
 全て伏せる)、Webhook URL は `…/messages?••••••••`(文字は `SECRET_MASK_CHAR`)。プロンプトの key(`AI_PROMPT_KEYS`):
 `daily_report.generate`・`daily_report.company_policy`(保育日報の `{companyPolicy}`。既定は空)・`accident_report.generate`(kind=prompt)、`daily_report.memo_placeholder`・`accident_report.memo_placeholder`・
-`accident_report.writing_hint`・`hiyari.writing_hint`(kind=placeholder)。
+`accident_report.writing_hint`・`hiyari.writing_hint`・`daily_report.customer_footer`(保護者に送る文の最後に画面が付ける定型文。AI には渡さない。既定はアンケートと Google クチコミのお願い)(kind=placeholder)。
 
 ### 2.9 管理者 `/api/admin`
 

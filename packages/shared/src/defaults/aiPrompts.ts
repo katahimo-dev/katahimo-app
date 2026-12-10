@@ -16,6 +16,11 @@ export const AI_PROMPT_KEYS = {
   /** 保育日報のプロンプトの {companyPolicy}(会社名・社是など法人ごとの1〜2文。既定は空 = 行ごと消える)。 */
   DAILY_REPORT_COMPANY_POLICY: 'daily_report.company_policy',
   ACCIDENT_REPORT_GENERATE: 'accident_report.generate',
+  /**
+   * 保護者に送る文の最後(AIの文とスタッフの苗字のあと)に画面が自動で付ける定型文(アンケートのお願い等)。
+   * AIには渡さない。空にして保存すると何も付けない(allowEmpty)。GAS版 Ver. 1.1.52 の CUSTOMER_REPORT_FOOTER_V1。
+   */
+  DAILY_REPORT_CUSTOMER_FOOTER: 'daily_report.customer_footer',
   DAILY_MEMO_PLACEHOLDER: 'daily_report.memo_placeholder',
   ACCIDENT_MEMO_PLACEHOLDER: 'accident_report.memo_placeholder',
   ACCIDENT_WRITING_HINT: 'accident_report.writing_hint',
@@ -32,6 +37,11 @@ export interface AiPromptDefinition {
   /** GAS版「ＡＩプロンプト」シートのKey列の値(シートからの移行時の対応付け用)。 */
   legacySheetKey: string;
   defaultBody: string;
+  /**
+   * 空の本文を保存できる(空 = 使わない)。指定の無い key は空で保存すると既定値に戻る。既定値に戻すには
+   * 既定値と同じ本文か null を送る。
+   */
+  allowEmpty?: boolean;
 }
 
 /**
@@ -273,6 +283,21 @@ NG例	修正方法
 時刻抜け・曖昧な順序	タイムラインで整理し、時計を確認して都度メモ。
 再発防止策が抽象的 「注意する」	「○月○日までに踏み台に滑り止めテープを貼付、写真を共有」など行動・期限・担当を明示。`;
 
+/**
+ * 保護者に送る文の最後に付ける定型文の既定値(GAS版 Ver. 1.1.52 GeminiReport.js CUSTOMER_REPORT_FOOTER_DEFAULT_ と同じ文)。
+ * 1行ずつ配列で持つ(URL を含むため)。
+ */
+const DEFAULT_DAILY_REPORT_CUSTOMER_FOOTER = [
+  '＝＝＝＝',
+  'この度は Family Sitter／杜の麗らか家事サービスをご利用いただき、ありがとうございました。',
+  'サービスの品質向上のためアンケートにご協力をお願いいたします。（2分）',
+  '▼アンケートはこちら',
+  'https://cutest.biz/fs-survey/',
+  '',
+  '送信後の画面に「Googleにも投稿する」ボタンが表示されます。',
+  'よろしければ、Googleクチコミへのご投稿もあわせてお願いいたします。',
+].join('\n');
+
 export const AI_PROMPT_DEFINITIONS: readonly AiPromptDefinition[] = [
   {
     key: AI_PROMPT_KEYS.DAILY_REPORT_GENERATE,
@@ -322,6 +347,14 @@ export const AI_PROMPT_DEFINITIONS: readonly AiPromptDefinition[] = [
     label: 'ヒヤリハットの書き方ヒント',
     legacySheetKey: 'PlaceholderHiyari',
     defaultBody: DEFAULT_HIYARI_WRITING_HINT,
+  },
+  {
+    key: AI_PROMPT_KEYS.DAILY_REPORT_CUSTOMER_FOOTER,
+    kind: 'placeholder',
+    label: '保護者に送る文の最後に付ける定型文',
+    legacySheetKey: '',
+    defaultBody: DEFAULT_DAILY_REPORT_CUSTOMER_FOOTER,
+    allowEmpty: true,
   },
 ];
 
