@@ -34,7 +34,7 @@ type GeminiCallResult =
   | { ok: false; error: string; reason: AiFailureReason; httpCode?: number; rawError?: string };
 
 /** 値の中の全ての文字列に含まれる `\n`(エスケープされた改行)を実際の改行に戻す。GAS版callGeminiのunescapeNewlinesと同じ。 */
-function unescapeNewlines(value: unknown): unknown {
+export function unescapeNewlines(value: unknown): unknown {
   if (typeof value === 'string') return value.replace(/\\n/g, '\n');
   if (Array.isArray(value)) return value.map(unescapeNewlines);
   if (value !== null && typeof value === 'object') {
@@ -208,7 +208,7 @@ export function dailyReportShapeIssues(value: unknown): string[] {
 }
 
 /** 応答を日報の下書きにする(形が違う値は落とす。warnings・internal・customer は無ければ空)。 */
-function toDailyDraft(value: unknown): DailyReportDraft {
+export function toDailyDraft(value: unknown): DailyReportDraft {
   const v = (value ?? {}) as Record<string, unknown>;
   const strings = (x: unknown) =>
     Array.isArray(x) ? x.filter((s): s is string => typeof s === 'string') : [];
@@ -222,6 +222,47 @@ function toDailyDraft(value: unknown): DailyReportDraft {
   if (typeof v.eduLevel === 'number' && Number.isInteger(v.eduLevel)) draft.eduLevel = v.eduLevel;
   return draft;
 }
+
+/** 事故報告の応答のスキーマ(GAS版 generateAccidentReport と同じ。全項目が必須)。 */
+export const ACCIDENT_REPORT_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    occurrenceTime: { type: 'STRING' },
+    location: { type: 'STRING' },
+    accidentContent: { type: 'STRING' },
+    situation: { type: 'STRING' },
+    immediateResponse: { type: 'STRING' },
+    parentCorrespondence: { type: 'STRING' },
+    diagnosisTreatment: { type: 'STRING' },
+    prevention: { type: 'STRING' },
+  },
+  required: [
+    'occurrenceTime',
+    'location',
+    'accidentContent',
+    'situation',
+    'immediateResponse',
+    'parentCorrespondence',
+    'diagnosisTreatment',
+    'prevention',
+  ],
+} as const;
+
+/** 領収書の読み取りのプロンプト(GAS版 extractAmountFromImage と同じ。OpenAI でも同じ文を使う)。 */
+export const RECEIPT_OCR_PROMPT = `
+    Analyze the image of this receipt.
+    Identify the following information:
+    1. Total Amount (Total, 合計, 支払い金額)
+    2. Store Name or Parking Name (店舗名や駐車場名など、発行元の名称)
+    3. Date and Time of transaction (取引日時や精算日時).
+       - Look for keywords like "取引日時", "精算時刻", "発行日時", "20XX年XX月XX日".
+       - Format as "yyyy/MM/dd HH:mm".
+       - If time is not found but date is, use "yyyy/MM/dd 00:00".
+       - If not found at all, return "".
+
+    Return the result in JSON format: {"amount": number, "storeName": "string", "receiptDate": "string"}
+    Do NOT include currency symbols or commas in the amount.
+    `;
 
 /** 失敗の理由コード(操作ログ用。文・応答の本文は入れない)。 */
 function failureOf(result: Extract<GeminiCallResult, { ok: false }>): AiFailure {
@@ -319,36 +360,10 @@ export class GeminiAiPort implements ReportAiPort {
   async generateAccidentReport(
     input: GenerateAccidentReportInput,
   ): Promise<AccidentReportDraft | AccidentReportDraftError> {
-    const prompt = input.prompt;
-
-    const schema = {
-      type: 'OBJECT',
-      properties: {
-        occurrenceTime: { type: 'STRING' },
-        location: { type: 'STRING' },
-        accidentContent: { type: 'STRING' },
-        situation: { type: 'STRING' },
-        immediateResponse: { type: 'STRING' },
-        parentCorrespondence: { type: 'STRING' },
-        diagnosisTreatment: { type: 'STRING' },
-        prevention: { type: 'STRING' },
-      },
-      required: [
-        'occurrenceTime',
-        'location',
-        'accidentContent',
-        'situation',
-        'immediateResponse',
-        'parentCorrespondence',
-        'diagnosisTreatment',
-        'prevention',
-      ],
-    };
-
     const result = await callGemini(
       this.options.apiKey,
-      [{ text: prompt }],
-      { responseMimeType: 'application/json', responseSchema: schema },
+      [{ text: input.prompt }],
+      { responseMimeType: 'application/json', responseSchema: ACCIDENT_REPORT_RESPONSE_SCHEMA },
       input.model || DEFAULT_MODEL_REPORT,
     );
 
@@ -359,25 +374,10 @@ export class GeminiAiPort implements ReportAiPort {
   }
 
   async extractReceiptAmount(input: ExtractReceiptAmountInput): Promise<ReceiptOcrResult> {
-    const prompt = `
-    Analyze the image of this receipt.
-    Identify the following information:
-    1. Total Amount (Total, 合計, 支払い金額)
-    2. Store Name or Parking Name (店舗名や駐車場名など、発行元の名称)
-    3. Date and Time of transaction (取引日時や精算日時).
-       - Look for keywords like "取引日時", "精算時刻", "発行日時", "20XX年XX月XX日".
-       - Format as "yyyy/MM/dd HH:mm".
-       - If time is not found but date is, use "yyyy/MM/dd 00:00".
-       - If not found at all, return "".
-
-    Return the result in JSON format: {"amount": number, "storeName": "string", "receiptDate": "string"}
-    Do NOT include currency symbols or commas in the amount.
-    `;
-
     const rawBase64 = input.base64Image.split(',')[1] ?? '';
     const result = await callGemini(
       this.options.apiKey,
-      [{ text: prompt }, { inline_data: { mime_type: 'image/jpeg', data: rawBase64 } }],
+      [{ text: RECEIPT_OCR_PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: rawBase64 } }],
       null,
       input.model || DEFAULT_MODEL_OCR,
       OCR_TIMEOUT_MS,

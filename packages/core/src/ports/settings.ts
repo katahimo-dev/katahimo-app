@@ -1,6 +1,16 @@
-import type { TenantSecretName } from '../domain/model';
+import type { AiProvider, TenantSecretName } from '../domain/model';
 
 export type AiPromptKindValue = 'prompt' | 'placeholder';
+
+/**
+ * 使うAIの設定(tenant_settings の ai_provider / openai_report_model / openai_ocr_model)。OpenAI のキーは秘密値
+ * (tenant_secrets の openai_api_key)。OpenAI では管理者が選んだモデルだけを使う(未選択は null)。
+ */
+export interface TenantAiSettings {
+  provider: AiProvider;
+  openAiReportModel: string | null;
+  openAiOcrModel: string | null;
+}
 
 /**
  * テナントの設定(tenant_settings)。gemini_report_model / gemini_ocr_model の列はモデルを自動で選ぶようになって
@@ -9,12 +19,15 @@ export type AiPromptKindValue = 'prompt' | 'placeholder';
 export interface TenantSettingsRecord {
   careRecordRetentionDays: number;
   customerDataVersion: number;
+  ai: TenantAiSettings;
 }
 
 export interface TenantSettingsRepository {
   get(): Promise<TenantSettingsRecord>;
   /** 顧客データの版数を1上げ、上げた後の値を返す。 */
   bumpCustomerDataVersion(): Promise<number>;
+  /** 使うAIの設定を書き換える。 */
+  updateAi(ai: TenantAiSettings): Promise<void>;
 }
 
 export interface TenantSecretRecord {

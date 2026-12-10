@@ -1,4 +1,5 @@
 import {
+  AI_PROVIDERS,
   CUSTOM_FIELD_ENTITIES,
   CUSTOM_FIELD_VALUE_TYPES,
   CUSTOMER_SOURCES,
@@ -57,6 +58,12 @@ export const tenantSettings = pgTable(
     careRecordRetentionDays: integer().notNull().default(1825),
     /** 顧客データの版数。顧客CSVを取り込むたびに+1する(画面のキャッシュ無効化・予定のマスタのキャッシュキー)。 */
     customerDataVersion: bigint({ mode: 'number' }).notNull().default(0),
+    /** 日報・事故報告の生成と領収書の読み取りに使うAI(gemini / openai)。OpenAI のキーは tenant_secrets の openai_api_key。 */
+    aiProvider: text({ enum: AI_PROVIDERS }).notNull().default('gemini'),
+    /** OpenAI で日報・事故報告に使うモデル(管理者が選ぶ。未選択は null。OpenAI では自動の切り替えはしない)。 */
+    openaiReportModel: text(),
+    /** OpenAI で領収書の読み取りに使うモデル(画像を読めるモデルだけ。未選択は null)。 */
+    openaiOcrModel: text(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -65,11 +72,12 @@ export const tenantSettings = pgTable(
     tenantFk('tenant_settings', t),
     tenantIsolation(),
     check('tenant_settings_care_record_retention_days_check', sql`${t.careRecordRetentionDays} >= 365`),
+    check('tenant_settings_ai_provider_check', oneOf(t.aiProvider, AI_PROVIDERS)),
   ],
 ).enableRLS();
 
 /**
- * テナントの秘密値(Gemini API キー・Google Chat の Webhook URL)。値は SecretBox で封をした暗号文だけを持つ
+ * テナントの秘密値(Gemini・OpenAI の API キー、Google Chat の Webhook URL)。値は SecretBox で封をした暗号文だけを持つ
  * (テナントID・name に結び付く。integrations/src/secret-box)。
  */
 export const tenantSecrets = pgTable(

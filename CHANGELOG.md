@@ -2,7 +2,14 @@
 
 ## [未リリース]
 
+### 追加
+
+- 日報・事故報告の AI の下書きと領収書の読み取りに、Gemini の代わりに OpenAI を使えるようにした(GAS版 Ver. 1.1.58 と同じ)。🛠 管理 →「🤖 AI → AI・APIキー」(旧「APIキー」)で使うAIを「Gemini」「OpenAI」から選び、OpenAI のときは API キーと、日報・事故報告に使うモデル・領収書の読み取りに使うモデル(画像を読めるモデルだけ)を「一覧を読む」で読んだ一覧から選ぶ。OpenAI では自動のモデルの切り替えはしない。キーは Gemini と同じく封をして保存し(`tenant_secrets` の `openai_api_key`)、伏せ字だけを返す。保存の前にキーと選んだモデルを OpenAI のモデル一覧(`GET /v1/models`、課金なし)で確かめ、使えなければ保存しない(GAS版は確かめない)。OpenAI 側には入力を保存させない(`store: false`)。新しい API `POST /api/settings/admin/ai`・`POST /api/settings/admin/openai-models`、操作ログ `settings.ai.changed` / `settings.openai_api_key.changed` / `settings.ai.save_rejected` / `settings.openai_key.verify_failed` / `settings.openai_models.list_failed`。公開デモでは使うAIの切り替えを断る(訪問者のメモが別のアカウントへ送られないように)。(`doc/02_機能仕様.md` 10.3、`doc/05_バッチ・外部連携.md` 6章)
+- マイグレーション `0005_openai_provider`: `tenant_settings` に `ai_provider`(既定 `gemini`)・`openai_report_model`・`openai_ocr_model` を足し、`tenant_secrets.name` に `openai_api_key` を足す。既存のテナントは Gemini のまま動く。
+
 ### 変更
+
+- AI のキーの確かめの回数制限を `gemini_key_save_staff`(1時間20回)から `ai_key_check_staff`(1時間30回)に変え、Gemini のキーの保存・使うAIの保存・OpenAI のモデルの一覧で共有する。
 
 - 「📖 これまでの記録」の日報・事故報告の表示日時を、固定の日本時間ではなくテナントのタイムゾーンに統一。日本以外の時刻帯では、正しく保存した訪問日時が履歴だけ翌日にずれていた(`America/Los_Angeles` の `2026/11/27 17:00` → `2026/11/28 10:00`)。日本時間の表示・保存値・並び順は変更しない。GAS から取り込んだ既存データの書き換えも行わない。
 - 通常の領収書登録に受付・失敗・不要画像の削除失敗の操作ログを追加。受付/登録/重複件数、束・領収書・画像のID、失敗段階と画像番号、DBの巻き戻し・画像の削除結果を同じリクエストIDで追えるようにした。通知の未設定・失敗にもリクエストIDと束IDを付ける(金額・店名・氏名・画像・本文・例外の文は操作ログに残さない)。複数画像の保存途中に一部が失敗した場合も、全保存の完了を待って今回試みた画像を削除するよう補償を修正。重複画像の削除や通知の失敗で、登録済みの領収書を失敗扱いにしない。

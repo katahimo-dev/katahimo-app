@@ -4,17 +4,30 @@ import { freeText } from './common';
 /** 秘密値を伏せ字にするときの文字。保存APIはこの文字を含む値を「変更なし」として扱う。 */
 export const SECRET_MASK_CHAR = '•';
 
+/** 日報・事故報告の生成と領収書の読み取りに使うAI(テナントごと。既定は gemini)。 */
+export const AI_PROVIDERS = ['gemini', 'openai'] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+/** OpenAI のモデル名の入力の上限(名前の形はサーバーが確かめる)。 */
+const openAiModelNameSchema = z.string().trim().max(100);
+
 /**
  * GET /api/settings/admin (管理者のみ)
  *
  * APIキー・Webhook URLは平文では返さず、伏せ字にした値(SECRET_MASK_CHAR を含む。未設定なら空文字)と
  * 設定済みかどうかだけを返す。APIキーは末尾4文字、Webhook URLはスペースのパスまで(key/token の
- * クエリは伏せる)を残す。保存API(gemini-key / gchat-webhooks)に伏せ字の
+ * クエリは伏せる)を残す。保存API(gemini-key / ai / gchat-webhooks)に伏せ字の
  * ままの値を送ると、保存済みの値をそのまま使う(変更なし)。
+ * aiProvider は使うAI。OpenAI のモデルは管理者が選んだ名前(未選択は null)。
  */
 export const adminSettingsViewSchema = z.object({
   geminiApiKey: z.string(),
   geminiApiKeySet: z.boolean(),
+  aiProvider: z.enum(AI_PROVIDERS),
+  openAiApiKey: z.string(),
+  openAiApiKeySet: z.boolean(),
+  openAiReportModel: z.string().nullable(),
+  openAiOcrModel: z.string().nullable(),
   gchatReportWebhookUrl: z.string(),
   gchatReportWebhookUrlSet: z.boolean(),
   gchatReceiptWebhookUrl: z.string(),
@@ -33,6 +46,33 @@ export type SaveSettingsResponse = z.infer<typeof saveSettingsResponseSchema>;
 
 /** POST /api/settings/admin/gemini-key(伏せ字のままの値は「変更なし」) */
 export const saveGeminiApiKeyRequestSchema = z.object({ apiKey: z.string().max(500) });
+
+/**
+ * POST /api/settings/admin/ai
+ * 使うAIと OpenAI の設定。openAiApiKey は省略・伏せ字のままなら保存済みのキーを使う(保存済みのキーを空にはできない)。
+ * モデルは省略で保存済みのまま、null か空文字で未選択にする。openai を選ぶときはキーと2つのモデルが要る。
+ * 領収書用(openAiOcrModel)に画像を読めないモデルは選べない。キーかモデルが変わるとき、サーバーは保存の前に
+ * OpenAI のモデルの一覧を読み、キーが使えることと選んだモデルが一覧にあることを確かめる。
+ */
+export const saveAiSettingsRequestSchema = z.object({
+  provider: z.enum(AI_PROVIDERS),
+  openAiApiKey: z.string().max(500).optional(),
+  openAiReportModel: openAiModelNameSchema.nullable().optional(),
+  openAiOcrModel: openAiModelNameSchema.nullable().optional(),
+});
+export type SaveAiSettingsRequest = z.infer<typeof saveAiSettingsRequestSchema>;
+
+/**
+ * POST /api/settings/admin/openai-models
+ * 入力中の OpenAI のキー(省略・伏せ字のままなら保存済みのキー)で使えるモデルの一覧。POST なのはキーを本文で送るため。
+ */
+export const listOpenAiModelsRequestSchema = z.object({ apiKey: z.string().max(500).optional() });
+/** models は日報・事故報告用(新しい順)、ocrModels はそのうち画像を読めるもの(領収書の読み取り用)。 */
+export const openAiModelListResponseSchema = z.object({
+  models: z.array(z.string()),
+  ocrModels: z.array(z.string()),
+});
+export type OpenAiModelListResponse = z.infer<typeof openAiModelListResponseSchema>;
 /**
  * POST /api/settings/admin/gchat-webhooks
  * 省略した項目・伏せ字のままの項目は保存済みの値を使う。新しい値は Google Chat の Incoming Webhook

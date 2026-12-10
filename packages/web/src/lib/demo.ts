@@ -77,6 +77,7 @@ export const DEMO_UNAVAILABLE_OPERATIONS: readonly string[] = [
   'スタッフのExcelの取込・パスワード設定の案内のメール',
   'お客様の情報の取込（CSV）',
   'Google Chat の通知先の保存',
+  '使うAIの切り替え（OpenAI）',
   '操作ログの閲覧',
 ];
 

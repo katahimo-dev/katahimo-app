@@ -2,6 +2,8 @@ import type { SaveSettingsResult } from '@katahimo/core/usecases';
 import {
   getAdminSettings,
   listAiPromptsForAdmin,
+  listOpenAiModelsForAdmin,
+  saveAiSettings,
   saveGeminiApiKey,
   saveGoogleChatWebhookSettings,
   updateAiPrompts,
@@ -9,6 +11,9 @@ import {
 import {
   adminSettingsResponseSchema,
   aiPromptListResponseSchema,
+  listOpenAiModelsRequestSchema,
+  openAiModelListResponseSchema,
+  saveAiSettingsRequestSchema,
   saveGchatWebhooksRequestSchema,
   saveGeminiApiKeyRequestSchema,
   saveSettingsResponseSchema,
@@ -34,6 +39,15 @@ function respondSave(c: Context, result: SaveSettingsResult) {
 export function createSettingsRoutes(container: Container) {
   const app = new Hono<SessionEnv>();
 
+  /** Gemini / OpenAI へ問い合わせる操作(キーの保存・AI の設定の保存・モデルの一覧)の管理者ごとの回数の上限。 */
+  const enforceAiKeyCheckQuota = (c: Context<SessionEnv>) =>
+    enforceStaffQuota(
+      c,
+      container,
+      container.rateLimits.aiKeyCheckStaff,
+      'APIキーの確認・保存の回数が上限に達しました。しばらく待ってから再度お試しください。',
+    );
+
   /** 現在の管理者設定を返す(APIキー・Webhook URLは伏せ字と設定済みフラグだけ)。 */
   app.get('/admin', requireAdmin(container, 'settings.admin.view'), async (c) => {
     return jsonOk(c, adminSettingsResponseSchema, {
@@ -48,14 +62,35 @@ export function createSettingsRoutes(container: Container) {
   app.post('/admin/gemini-key', requireAdmin(container, 'settings.gemini_api_key.save'), async (c) => {
     const body = await parseJsonBody(c, saveGeminiApiKeyRequestSchema);
     if (!body.ok) return body.response;
-    const limited = await enforceStaffQuota(
-      c,
-      container,
-      container.rateLimits.geminiKeySaveStaff,
-      'APIキーの保存の回数が上限に達しました。しばらく待ってから再度お試しください。',
-    );
+    const limited = await enforceAiKeyCheckQuota(c);
     if (limited) return limited;
     return respondSave(c, await saveGeminiApiKey(container, actorOf(c), body.data.apiKey));
+  });
+
+  /**
+   * 使うAIと OpenAI の設定を保存する。キーかモデルが変わるときは保存の前に OpenAI で確かめる。断るときは usecase が
+   * 投げる DomainError を onApiError が返す(入力の誤り・キーを断られた → 400 validation_failed + fields、
+   * つながらない等 → 502)。
+   */
+  app.post('/admin/ai', requireAdmin(container, 'settings.ai.save'), async (c) => {
+    const body = await parseJsonBody(c, saveAiSettingsRequestSchema);
+    if (!body.ok) return body.response;
+    const limited = await enforceAiKeyCheckQuota(c);
+    if (limited) return limited;
+    return respondSave(c, await saveAiSettings(container, actorOf(c), body.data));
+  });
+
+  /** 入力中(省略・伏せ字なら保存済み)の OpenAI のキーで使えるモデルの一覧(キーを本文で送るので POST)。 */
+  app.post('/admin/openai-models', requireAdmin(container, 'settings.openai_models.list'), async (c) => {
+    const body = await parseJsonBody(c, listOpenAiModelsRequestSchema);
+    if (!body.ok) return body.response;
+    const limited = await enforceAiKeyCheckQuota(c);
+    if (limited) return limited;
+    return jsonOk(
+      c,
+      openAiModelListResponseSchema,
+      await listOpenAiModelsForAdmin(container, actorOf(c), body.data.apiKey),
+    );
   });
 
   app.post('/admin/gchat-webhooks', requireAdmin(container, 'settings.gchat_webhooks.save'), async (c) => {

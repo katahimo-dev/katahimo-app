@@ -81,7 +81,7 @@ src/
     customers/             「👪 お客様」タブ・お客様の情報/これまでの記録
     report/                日報・事故報告・領収書ダイアログ
     attendance/            「🕒 出勤簿」タブとその中のダイアログ(今月のまとめ・まとめて取り込む・カレンダーと違うところ・領収書の一覧/画像)
-    admin/                 「🛠 管理」タブ(管理者・コーディネーター): staff/(一覧・登録/編集ダイアログ・Excel の取込)・reports/(報告一覧・報告の中身。コーディネーターはこれだけ)・ai/(AI のまとめ・しくみの欄)・prompts/(AIプロンプト)・reportAi/(日報AIの調整)・settings/(Gemini の APIキー・モデル、通知先)・logs/(操作ログ)・components/(切り替え・入力欄・ボタン)
+    admin/                 「🛠 管理」タブ(管理者・コーディネーター): staff/(一覧・登録/編集ダイアログ・Excel の取込)・reports/(報告一覧・報告の中身。コーディネーターはこれだけ)・ai/(AI のまとめ・しくみの欄)・prompts/(AIプロンプト)・reportAi/(日報AIの調整)・settings/(使うAI(Gemini / OpenAI)と APIキー・OpenAI のモデル、通知先)・logs/(操作ログ)・components/(切り替え・入力欄・ボタン)
   lib/                     画面に依存しない小さな処理(storage / date / recentCustomers / textSize / tenant / messages / idle / saveFile・useFileDownload(ファイルの保存))
   ui/                      共通の部品(トースト・確認ダイアログ・ダイアログの外側 Modal・読み込み中・0件表示・ErrorBoundary・EducationLevelPicker(教育思考★の選択))
   test/                    テストの共通部品(providers.tsx・setup.ts)
@@ -277,7 +277,7 @@ GAS版の `GAS_AUTH_TOKEN` / `GAS_STAFF_SESSION_V3` / `GAS_STAFF_ADMIN` は使�
   Drive の CSV ログの確認の置き換え。コーディネーターは報告一覧だけ。`doc/02_機能仕様.md` 10章)。
 - パスワード再設定の画面に「番号が届いている方はこちら」を置く(管理者が送った「パスワード設定の案内」の番号を、送り直さずに
   入力する)。
-- GAS版の設定の詳細設定(Gemini の APIキー、Google Chat の Webhook)は管理タブの「AI → APIキー」「通知先」に移した
+- GAS版の設定の詳細設定(Gemini の APIキー、Google Chat の Webhook)は管理タブの「AI → AI・APIキー」「通知先」に移した(GAS版 Ver. 1.1.58 の OpenAI の選択も同じ欄)
   (`features/admin/settings`。設定が2か所に分かれないように。モデルは自動で選ぶので、GAS版のモデルの選択・一覧の取得は無い)。1回のAPI(GET /api/settings/admin)で読むため、読み込み中に保存したときの案内は
   「Gemini APIキーの読み込みが完了してから保存してください」の1種類(GAS版は設定ごとに3種類)。
 - パスワード変更に成功したら入力欄を空にする(GAS版は残っていた)。

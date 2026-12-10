@@ -206,6 +206,7 @@ function emptyTenantData(): TenantData {
     settings: {
       careRecordRetentionDays: 1825,
       customerDataVersion: 0,
+      ai: { provider: 'gemini', openAiReportModel: null, openAiOcrModel: null },
     },
     secrets: [],
     aiPrompts: [],
@@ -1074,6 +1075,9 @@ export function fakeRepositories(
       },
       async bumpCustomerDataVersion() {
         return ++d().settings.customerDataVersion;
+      },
+      async updateAi(ai) {
+        d().settings.ai = structuredClone(ai);
       },
     },
     secrets: {

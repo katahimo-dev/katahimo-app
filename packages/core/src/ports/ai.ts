@@ -56,10 +56,12 @@ export interface DailyReportDiagnostics {
 /**
  * AI の呼び出しの失敗の理由コード(操作ログに残す。失敗の文・外部サービスの応答の本文は操作ログに残さない)。
  * api_key_missing: キーが無い / timeout: 時間切れ / network_error: つながらない / empty_response: 応答に文が無い /
- * invalid_response: 応答を読めない / http_error: HTTP のエラー(httpStatus に状態)。
+ * invalid_response: 応答を読めない / http_error: HTTP のエラー(httpStatus に状態) /
+ * model_missing: 管理者が選ぶモデル(OpenAI)が未選択。
  */
 export type AiFailureReason =
   | 'api_key_missing'
+  | 'model_missing'
   | 'timeout'
   | 'network_error'
   | 'empty_response'
@@ -146,9 +148,14 @@ export interface ReportAiPort {
   readonly hasApiKey: boolean;
   /**
    * この API キーで使えるモデルの名前(ListModels。試すモデルの順番を決める)。読めなければ null。
-   * 無い実装は既知の名前(core/domain/reports/modelFallback.ts)で切り替える。
+   * 無い実装は既知の名前(core/domain/reports/modelFallback.ts)で切り替える。fixedModels がある実装では使わない。
    */
   availableModels?(): Promise<string[] | null>;
+  /**
+   * 管理者が選んだモデルだけを使う実装(OpenAI)の、日報・事故報告用と領収書用のモデル(未選択は null)。
+   * あれば usecase は自動の切り替えをせず、このモデルだけを試す(Gemini の実装には無い)。
+   */
+  readonly fixedModels?: { report: string | null; ocr: string | null };
   generateDailyReport(input: GenerateDailyReportInput): Promise<DailyReportDraft>;
   generateAccidentReport(
     input: GenerateAccidentReportInput,
@@ -156,14 +163,17 @@ export interface ReportAiPort {
   extractReceiptAmount(input: ExtractReceiptAmountInput): Promise<ReceiptOcrResult>;
 }
 
-export interface ReportAiPortOptions {
-  apiKey: string;
-}
+/**
+ * 組み立てる実装。gemini はテナントの Gemini API キー、openai はテナントの OpenAI のキー(空文字 = 未設定。
+ * 実装は hasApiKey = false になり「API Key Missing」を返す)と管理者が選んだモデル。
+ */
+export type ReportAiPortOptions =
+  | { provider: 'gemini'; apiKey: string }
+  | { provider: 'openai'; apiKey: string; reportModel: string | null; ocrModel: string | null };
 
 /**
- * テナントが管理者設定画面で独自のGemini APIキーを保存している場合、そのキーで
- * 都度 ReportAiPort を組み立てるためのファクトリ。usecases/reportAi.ts の
- * resolveReportAiPort が、.env設定のフォールバック(単一インスタンス)とこのファクトリを
+ * テナントの設定(使うAI・APIキー)で都度 ReportAiPort を組み立てるためのファクトリ。usecases/reportAi.ts の
+ * resolveReportAiPort が、.env設定のフォールバック(単一インスタンス。Gemini だけ)とこのファクトリを
  * 使い分ける。
  */
 export interface ReportAiPortFactory {
@@ -171,9 +181,10 @@ export interface ReportAiPortFactory {
 }
 
 /**
- * API キーの確認の結果。成功なら、そのキーで generateContent に使えるモデルの名前(ListModels)。
+ * API キーの確認の結果。成功なら、そのキーで使えるモデルの名前(Gemini は generateContent に使える ListModels の名前、
+ * OpenAI は GET /v1/models の id を新しい順)。
  * 失敗の理由:
- * - `key_rejected`: Gemini がキーを断った(HTTP 400・401・403。キーの誤り・無効・API が有効でない等)
+ * - `key_rejected`: Gemini / OpenAI がキーを断った(HTTP 400・401・403。キーの誤り・無効・API が有効でない等)
  * - `rate_limited`: 回数の上限(HTTP 429)
  * - `unreachable`: つながらない・Gemini 側のエラー(5xx 等)・応答の形が違う
  * - `timeout`: 時間内に応答が無かった
@@ -188,9 +199,9 @@ export type AiApiKeyVerification =
     };
 
 /**
- * 管理者が保存しようとしている Gemini API キーを、保存の前に Gemini に問い合わせて確かめる
- * (本番は integrations/src/gemini の GeminiApiKeyVerifier: ListModels を1回。生成はしないので課金されない)。
- * 開発・テスト用の実装(NoopAiApiKeyVerifier 等)は問い合わせずに成功を返す。
+ * 管理者が保存しようとしている API キーを、保存の前に問い合わせて確かめる(本番は integrations/src/gemini の
+ * GeminiApiKeyVerifier: ListModels を1回、integrations/src/openai の OpenAiApiKeyVerifier: GET /v1/models を1回。
+ * 生成はしないので課金されない)。開発・テスト用の実装(NoopAiApiKeyVerifier 等)は問い合わせずに成功を返す。
  */
 export interface AiApiKeyVerifierPort {
   verifyApiKey(apiKey: string): Promise<AiApiKeyVerification>;

@@ -1,11 +1,17 @@
 import { SECRET_MASK_CHAR } from '@katahimo/shared';
 import { DomainError, invalid } from '../domain/errors/domainError';
-import type { TenantSecretName } from '../domain/model';
+import type { AiProvider, TenantSecretName } from '../domain/model';
 import { isGoogleChatWebhookUrl } from '../domain/notifications';
 import { reportModelFamilyOf } from '../domain/reports/modelFallback';
+import {
+  isOpenAiVisionModel,
+  isSelectableOpenAiModel,
+  isValidOpenAiModelName,
+} from '../domain/reports/openAiModels';
 import type { AiApiKeyVerification, AiApiKeyVerifierPort } from '../ports/ai';
 import type { AppLogPort } from '../ports/appLog';
 import type { SecretBoxPort } from '../ports/secretBox';
+import type { TenantAiSettings } from '../ports/settings';
 import type { UnitOfWorkPort } from '../ports/unitOfWork';
 import type { Actor } from './requestMeta';
 
@@ -20,6 +26,8 @@ export interface TenantSecretDeps {
 export interface SettingsDeps extends TenantSecretDeps {
   /** 新しい Gemini API キーを保存する前に Gemini に問い合わせて確かめる。 */
   aiKeyVerifier: AiApiKeyVerifierPort;
+  /** OpenAI のキー・モデルを保存する前と、管理者がモデルの一覧を読むときに OpenAI に問い合わせる。 */
+  openAiKeyVerifier: AiApiKeyVerifierPort;
 }
 
 /** 設定を操作した管理者(ログ記録用。権限確認はAPIルート側で済ませてから呼ぶ)。 */
@@ -98,6 +106,12 @@ export interface AdminSettingsView {
   /** 伏せ字にした値(未設定なら空文字)。 */
   geminiApiKey: string;
   geminiApiKeySet: boolean;
+  aiProvider: AiProvider;
+  /** 伏せ字にした値(未設定なら空文字)。 */
+  openAiApiKey: string;
+  openAiApiKeySet: boolean;
+  openAiReportModel: string | null;
+  openAiOcrModel: string | null;
   gchatReportWebhookUrl: string;
   gchatReportWebhookUrlSet: boolean;
   gchatReceiptWebhookUrl: string;
@@ -168,20 +182,27 @@ const PARTIALLY_MASKED_MESSAGE =
   '伏せ字の一部だけを書き換えることはできません。値全体を入力し直してください。';
 
 /**
- * 管理者設定画面用の現在値を返す。GAS版のgetGeminiApiKeyForAdmin/getGoogleChatWebhookSettingsForAdminを
- * まとめたもの(モデルは自動で選ぶので、GAS版 getGeminiModelSettingsForAdmin にあたる値は無い)。GAS版と違い、APIキー・Webhook URLは平文では
- * 返さず伏せ字にする(画面から漏れても使えないようにするため。「表示」を押しても伏せ字が見えるだけ)。
+ * 管理者設定画面用の現在値を返す。GAS版の getAdminSettingsForAdmin(Gemini のキー・使うAIと OpenAI の設定・
+ * Google Chat の Webhook URL)にあたる(Gemini のモデルは自動で選ぶので、その設定は無い)。GAS版と違い、APIキー・
+ * Webhook URLは平文では返さず伏せ字にする(画面から漏れても使えないようにするため。「表示」を押しても伏せ字が見えるだけ)。
  * 開けない秘密値は設定済み・伏せ字は空文字で返す(管理者が値を入力し直して保存すると上書きされる)。
  */
 export async function getAdminSettings(deps: SettingsDeps, actor: SettingsActor): Promise<AdminSettingsView> {
+  const { ai } = await deps.uow.run(actor.tenantId, (r) => r.settings.get());
   const secrets = await readTenantSecrets(deps, actor.tenantId, [
     'gemini_api_key',
+    'openai_api_key',
     'gchat_report_webhook',
     'gchat_receipt_webhook',
   ]);
   return {
     geminiApiKey: maskApiKey(usableSecretValue(secrets.gemini_api_key)),
     geminiApiKeySet: secrets.gemini_api_key.state !== 'unset',
+    aiProvider: ai.provider,
+    openAiApiKey: maskApiKey(usableSecretValue(secrets.openai_api_key)),
+    openAiApiKeySet: secrets.openai_api_key.state !== 'unset',
+    openAiReportModel: ai.openAiReportModel,
+    openAiOcrModel: ai.openAiOcrModel,
     gchatReportWebhookUrl: maskWebhookUrl(usableSecretValue(secrets.gchat_report_webhook)),
     gchatReportWebhookUrlSet: secrets.gchat_report_webhook.state !== 'unset',
     gchatReceiptWebhookUrl: maskWebhookUrl(usableSecretValue(secrets.gchat_receipt_webhook)),
@@ -276,6 +297,205 @@ export async function saveGeminiApiKey(
   await writeTenantSecrets(deps, actor, { gemini_api_key: trimmed });
   await writeLog(deps, actor, 'SECURITY', 'settings.gemini_api_key.changed');
   return { ok: true, changed: true, message: 'Gemini APIキーを保存しました。' };
+}
+
+export const OPENAI_KEY_REJECTED_MESSAGE =
+  'OpenAI の API キーを確認できませんでした。キーが正しいか、API の利用枠(残高)があるか確認して、入力し直してください。';
+export const OPENAI_KEY_UNVERIFIED_MESSAGE =
+  'OpenAI に接続できず、API キーを確認できませんでした。しばらくしてから、もう一度お試しください。';
+export const OPENAI_KEY_REQUIRED_MESSAGE = 'OpenAI の API キーを入れてください。';
+export const OPENAI_SETTINGS_INCOMPLETE_MESSAGE =
+  'OpenAI を使うには、APIキーを入れて、日報・事故報告用と領収書用のモデルを選んでください。';
+export const OPENAI_KEY_EMPTY_MESSAGE =
+  'OpenAI の APIキーを空にすることはできません(空のまま保存すると、保存済みのキーが失われるため)。';
+export const OPENAI_MODEL_NAME_MESSAGE = 'モデルの名前が正しくありません。一覧から選んでください。';
+export const OPENAI_OCR_MODEL_TEXT_ONLY_MESSAGE =
+  'このモデルは画像を読めないため、領収書の読み取りには使えません。別のモデルを選んでください。';
+export const OPENAI_MODEL_UNAVAILABLE_MESSAGE =
+  'この API キーでは使えないモデルです。「一覧を読む」で読み直して、一覧から選んでください。';
+
+/** OpenAI のモデルの一覧(管理者設定画面の「一覧を読む」)。 */
+export interface OpenAiModelList {
+  /** 日報・事故報告用に選べるモデル(新しい順)。 */
+  models: string[];
+  /** そのうち画像を読めるもの(領収書の読み取り用)。 */
+  ocrModels: string[];
+}
+
+/**
+ * OpenAI の確かめの失敗を DomainError にする。キーを断られた → 400(field の入力欄のエラー)、つながらない・時間切れ・
+ * 回数の上限 → 502。
+ */
+function openAiVerificationError(
+  result: Extract<AiApiKeyVerification, { ok: false }>,
+  field: string,
+): DomainError {
+  if (result.reason === 'key_rejected') {
+    return invalid(OPENAI_KEY_REJECTED_MESSAGE, { [field]: OPENAI_KEY_REJECTED_MESSAGE }, result.reason);
+  }
+  return new DomainError('upstream_unavailable', OPENAI_KEY_UNVERIFIED_MESSAGE, undefined, result.reason);
+}
+
+/** OpenAI のキーを問い合わせて確かめる(実装は例外を投げない約束だが、投げたときも「つながらない」とする)。 */
+function verifyOpenAiKey(deps: SettingsDeps, apiKey: string): Promise<AiApiKeyVerification> {
+  return deps.openAiKeyVerifier
+    .verifyApiKey(apiKey)
+    .catch(() => ({ ok: false, reason: 'unreachable' }) as const);
+}
+
+/**
+ * 入力中(省略・空文字・伏せ字のままなら保存済み)の OpenAI のキーで使えるモデルの一覧を返す(GAS版
+ * listOpenAiModelsForAdmin)。文章を書くモデルだけに絞り(isSelectableOpenAiModel)、領収書用はさらに画像を読める
+ * ものだけにする。キーが無い・伏せ字の一部だけを書き換えた・キーを断られた → 400(fields.apiKey)、つながらない等 → 502
+ * (WARN `settings.openai_models.list_failed`。理由コードだけ)。読めたときは記録しない(課金の無い読み取りのため)。
+ */
+export async function listOpenAiModelsForAdmin(
+  deps: SettingsDeps,
+  actor: SettingsActor,
+  apiKeyInput: string | undefined,
+): Promise<OpenAiModelList> {
+  const stored = (await readTenantSecrets(deps, actor.tenantId, ['openai_api_key'])).openai_api_key;
+  const input = resolveSecretInput(apiKeyInput?.trim() ? apiKeyInput : undefined, stored, maskApiKey);
+  if (input.kind === 'partially_masked') {
+    throw invalid(PARTIALLY_MASKED_MESSAGE, { apiKey: PARTIALLY_MASKED_MESSAGE }, 'partially_masked');
+  }
+  const apiKey = input.kind === 'new' ? input.value : usableSecretValue(stored);
+  if (!apiKey)
+    throw invalid(OPENAI_KEY_REQUIRED_MESSAGE, { apiKey: OPENAI_KEY_REQUIRED_MESSAGE }, 'key_missing');
+  const verification = await verifyOpenAiKey(deps, apiKey);
+  if (!verification.ok) {
+    await writeLog(deps, actor, 'WARN', 'settings.openai_models.list_failed', {
+      reason: verification.reason,
+      ...(verification.httpStatus !== undefined ? { httpStatus: verification.httpStatus } : {}),
+    });
+    throw openAiVerificationError(verification, 'apiKey');
+  }
+  const models = verification.models.filter(isSelectableOpenAiModel);
+  return { models, ocrModels: models.filter(isOpenAiVisionModel) };
+}
+
+export interface SaveAiSettingsInput {
+  provider: AiProvider;
+  /** 省略・伏せ字のままなら保存済みのキー。 */
+  openAiApiKey?: string | undefined;
+  /** 省略で保存済みのまま、null・空文字で未選択。 */
+  openAiReportModel?: string | null | undefined;
+  openAiOcrModel?: string | null | undefined;
+}
+
+/** モデルの入力(省略は今の値、空は未選択)。 */
+function nextModel(input: string | null | undefined, current: string | null): string | null {
+  if (input === undefined) return current;
+  return input?.trim() || null;
+}
+
+/**
+ * 使うAIと OpenAI の設定を保存する(GAS版 saveAiSettingsForAdmin)。
+ * - 保存済みの OpenAI のキーを空にはできない(GAS版と同じ)。伏せ字の一部だけを書き換えた値は拒否する
+ * - モデルの名前の形、領収書用は画像を読めるモデルか(isOpenAiVisionModel)を確かめる
+ * - openai を選ぶときはキーと2つのモデルが要る
+ * - キーかモデルが変わるとき・openai に切り替えるとき(キーがあれば)は、保存の前に OpenAI のモデルの一覧を読み、キーが
+ *   使えることと、選んだモデルが一覧にあることを確かめる(GAS版には無い確かめ。Gemini のキーの保存と同じ考え方で、
+ *   誤りに気づくのが日報の生成のときにならないように)。問い合わせはトランザクションの外
+ * 断るときは DomainError を投げる(入力の誤り → 400 + fields、つながらない等 → 502)。WARN `settings.ai.save_rejected`
+ * (理由コード)/ `settings.openai_key.verify_failed` を残す。保存したら、キーの変更は SECURITY
+ * `settings.openai_api_key.changed`、AI・モデルの変更は INFO `settings.ai.changed`(AI とモデルの名前)。
+ */
+export async function saveAiSettings(
+  deps: SettingsDeps,
+  actor: SettingsActor,
+  input: SaveAiSettingsInput,
+): Promise<SaveSettingsResult> {
+  const { ai: current } = await deps.uow.run(actor.tenantId, (r) => r.settings.get());
+  const stored = (await readTenantSecrets(deps, actor.tenantId, ['openai_api_key'])).openai_api_key;
+  const reject = async (reason: string, message: string, field: string): Promise<never> => {
+    await writeLog(deps, actor, 'WARN', 'settings.ai.save_rejected', { reason });
+    throw invalid(message, { [field]: message }, reason);
+  };
+
+  const keyInput = resolveSecretInput(input.openAiApiKey, stored, maskApiKey);
+  if (keyInput.kind === 'partially_masked') {
+    return reject('partially_masked', PARTIALLY_MASKED_MESSAGE, 'openAiApiKey');
+  }
+  const storedKey = usableSecretValue(stored);
+  let nextKey = storedKey;
+  let keyChanged = false;
+  if (keyInput.kind === 'new') {
+    if (!keyInput.value) {
+      if (stored.state !== 'unset') return reject('empty', OPENAI_KEY_EMPTY_MESSAGE, 'openAiApiKey');
+    } else if (keyInput.value !== storedKey || stored.state !== 'set') {
+      nextKey = keyInput.value;
+      keyChanged = true;
+    }
+  }
+
+  const next: TenantAiSettings = {
+    provider: input.provider,
+    openAiReportModel: nextModel(input.openAiReportModel, current.openAiReportModel),
+    openAiOcrModel: nextModel(input.openAiOcrModel, current.openAiOcrModel),
+  };
+  for (const [field, model] of [
+    ['openAiReportModel', next.openAiReportModel],
+    ['openAiOcrModel', next.openAiOcrModel],
+  ] as const) {
+    if (model !== null && !isValidOpenAiModelName(model)) {
+      return reject('invalid_model_name', OPENAI_MODEL_NAME_MESSAGE, field);
+    }
+  }
+  if (next.openAiOcrModel !== null && !isOpenAiVisionModel(next.openAiOcrModel)) {
+    return reject('ocr_model_text_only', OPENAI_OCR_MODEL_TEXT_ONLY_MESSAGE, 'openAiOcrModel');
+  }
+  if (next.provider === 'openai' && (!nextKey || !next.openAiReportModel || !next.openAiOcrModel)) {
+    const field = !nextKey
+      ? 'openAiApiKey'
+      : !next.openAiReportModel
+        ? 'openAiReportModel'
+        : 'openAiOcrModel';
+    return reject('incomplete', OPENAI_SETTINGS_INCOMPLETE_MESSAGE, field);
+  }
+
+  const modelsChanged =
+    next.openAiReportModel !== current.openAiReportModel || next.openAiOcrModel !== current.openAiOcrModel;
+  const providerChanged = next.provider !== current.provider;
+  if (!keyChanged && !modelsChanged && !providerChanged) {
+    return { ok: true, changed: false, message: 'AIの設定は変更ありません。' };
+  }
+
+  const switchingToOpenAi = providerChanged && next.provider === 'openai';
+  if (nextKey && (keyChanged || modelsChanged || switchingToOpenAi)) {
+    const verification = await verifyOpenAiKey(deps, nextKey);
+    if (!verification.ok) {
+      await writeLog(deps, actor, 'WARN', 'settings.openai_key.verify_failed', {
+        reason: verification.reason,
+        ...(verification.httpStatus !== undefined ? { httpStatus: verification.httpStatus } : {}),
+      });
+      throw openAiVerificationError(verification, 'openAiApiKey');
+    }
+    for (const [field, model] of [
+      ['openAiReportModel', next.openAiReportModel],
+      ['openAiOcrModel', next.openAiOcrModel],
+    ] as const) {
+      if (model !== null && !(verification.models.includes(model) && isSelectableOpenAiModel(model))) {
+        return reject('model_unavailable', OPENAI_MODEL_UNAVAILABLE_MESSAGE, field);
+      }
+    }
+  }
+
+  const sealed = keyChanged ? await deps.secretBox.seal(actor.tenantId, 'openai_api_key', nextKey) : null;
+  await deps.uow.run(actor.tenantId, async (r) => {
+    if (sealed) await r.secrets.put('openai_api_key', sealed, actor.staffId);
+    if (modelsChanged || providerChanged) await r.settings.updateAi(next);
+  });
+  if (keyChanged) await writeLog(deps, actor, 'SECURITY', 'settings.openai_api_key.changed');
+  if (modelsChanged || providerChanged) {
+    await writeLog(deps, actor, 'INFO', 'settings.ai.changed', {
+      provider: next.provider,
+      previousProvider: current.provider,
+      openAiReportModel: next.openAiReportModel,
+      openAiOcrModel: next.openAiOcrModel,
+    });
+  }
+  return { ok: true, changed: true, message: 'AIの設定を保存しました。' };
 }
 
 /**
