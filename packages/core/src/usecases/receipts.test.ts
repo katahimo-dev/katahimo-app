@@ -29,7 +29,10 @@ describe('uploadReceipts', () => {
 
   beforeEach(async () => {
     ctx = createTestContext();
-    staff = (await ctx.addStaff('山田 太郎', 'taro@example.com')).actor;
+    staff = {
+      ...(await ctx.addStaff('山田 太郎', 'taro@example.com')).actor,
+      meta: { requestId: 'receipt-request' },
+    };
     other = (await ctx.addStaff('鈴木 次郎', 'jiro@example.com')).actor;
     customerId = await ctx.addCustomer('佐藤 花子');
   });
@@ -42,6 +45,38 @@ describe('uploadReceipts', () => {
     expect(ctx.storage.files.size).toBe(2);
     expect(ctx.data().outbox.map((m) => m.topic)).toEqual(['mirror.receipt', 'mirror.receipt']);
     expect(ctx.notifier.notifications).toHaveLength(1);
+    expect(ctx.appLog.byAction('receipt.upload_received')).toMatchObject([
+      {
+        requestId: 'receipt-request',
+        actorStaffId: staff.staffId,
+        targetStaffId: null,
+        details: { uploadBatchId: result.uploadBatchId, imageCount: 2, customerId },
+      },
+    ]);
+    expect(ctx.appLog.byAction('receipt.uploaded')).toMatchObject([
+      {
+        requestId: 'receipt-request',
+        details: {
+          uploadBatchId: result.uploadBatchId,
+          imageCount: 2,
+          storedImageCount: 2,
+          uploadedCount: 2,
+          duplicateCount: 0,
+          databaseStatus: 'committed',
+          registeredImages: ctx.data().receipts.map((r, imageIndex) => ({
+            imageIndex,
+            receiptId: r.id,
+            fileId: r.fileId,
+          })),
+          duplicateImageIndexes: [],
+          cleanup: { attemptedCount: 0, deletedCount: 0, failedImages: [] },
+        },
+      },
+    ]);
+    const details = JSON.stringify(ctx.appLog.entries.map((entry) => entry.details));
+    for (const privateText of [JPEG, 'コンビニ', '駐車場', '申し送り', '佐藤 花子']) {
+      expect(details).not.toContain(privateText);
+    }
   });
 
   it('同じ内容の再登録は重複として登録せず、保存した画像も消す', async () => {
@@ -52,6 +87,76 @@ describe('uploadReceipts', () => {
     expect(ctx.data().files).toHaveLength(2);
     expect(ctx.storage.files.size).toBe(2);
     expect(ctx.notifier.notifications).toHaveLength(1);
+    expect(ctx.appLog.byAction('receipt.uploaded').at(-1)?.details).toMatchObject({
+      imageCount: 2,
+      uploadedCount: 0,
+      duplicateCount: 2,
+      registeredImages: [],
+      duplicateImageIndexes: [0, 1],
+      cleanup: { attemptedCount: 2, deletedCount: 2, failedImages: [] },
+    });
+  });
+
+  it('重複画像の削除に失敗しても、確定済みの領収書は成功とし、残った画像IDだけを記録する', async () => {
+    await uploadReceipts(ctx.deps, staff, input());
+    ctx.storage.delete = async () => {
+      throw Object.assign(new Error('保存先の内部情報'), { code: 'EACCES' });
+    };
+    const result = await uploadReceipts(
+      ctx.deps,
+      staff,
+      input({
+        images: [
+          { data: JPEG, amount: '1,200', storeName: 'コンビニ' },
+          { data: JPEG, amount: '500', storeName: '別のお店' },
+        ],
+      }),
+    );
+    expect(result).toMatchObject({ uploadedCount: 1, duplicateCount: 1 });
+    expect(ctx.data().receipts).toHaveLength(3);
+    expect(ctx.data().files).toHaveLength(3);
+    expect(ctx.storage.files.size).toBe(4);
+    expect(ctx.appLog.byAction('receipt.upload_failed')).toHaveLength(0);
+    expect(ctx.appLog.byAction('receipt.upload_cleanup_failed')).toMatchObject([
+      {
+        level: 'ERROR',
+        requestId: 'receipt-request',
+        details: {
+          uploadBatchId: result.uploadBatchId,
+          reason: 'duplicate',
+          databaseStatus: 'committed',
+          cleanup: {
+            attemptedCount: 1,
+            deletedCount: 0,
+            failedImages: [{ imageIndex: 0, fileId: expect.any(String), errorCode: 'EACCES' }],
+          },
+        },
+      },
+    ]);
+    expect(ctx.appLog.byAction('receipt.uploaded').at(-1)?.details).toMatchObject({
+      uploadedCount: 1,
+      duplicateCount: 1,
+      registeredImages: [{ imageIndex: 1, receiptId: ctx.data().receipts.at(-1)?.id }],
+    });
+    expect(JSON.stringify(ctx.appLog.byAction('receipt.upload_cleanup_failed'))).not.toContain(
+      '保存先の内部情報',
+    );
+  });
+
+  it('通知の失敗は同じ要求IDと束IDで記録し、領収書の登録を失敗扱いにしない', async () => {
+    ctx.notifier.notify = async () => {
+      throw new Error('通知先の内部情報');
+    };
+    const result = await uploadReceipts(ctx.deps, staff, input());
+    expect(result.uploadedCount).toBe(2);
+    expect(ctx.appLog.byAction('notification.gchat.failed')).toMatchObject([
+      {
+        requestId: 'receipt-request',
+        details: { channel: 'receipt', uploadBatchId: result.uploadBatchId, error: 'notifier_error' },
+      },
+    ]);
+    expect(ctx.appLog.byAction('receipt.upload_failed')).toHaveLength(0);
+    expect(ctx.data().receipts).toHaveLength(2);
   });
 
   it('同じ操作の中の同じ内容(往復の運賃等)は全て登録する', async () => {
@@ -154,6 +259,92 @@ describe('uploadReceipts', () => {
     expect(ctx.data().uploads).toHaveLength(0);
   });
 
+  it('登録途中の失敗は全件ロールバックし、失敗した画像番号と巻き戻した件数・削除結果を記録する', async () => {
+    const run = ctx.uow.run.bind(ctx.uow);
+    const failure = Object.assign(new Error('DB の内部情報'), { code: '08006' });
+    ctx.uow.run = (tenantId, work) =>
+      run(tenantId, async (r) => {
+        const enqueue = r.outbox.enqueue.bind(r.outbox);
+        let count = 0;
+        r.outbox.enqueue = async (message) => {
+          if (++count === 2) throw failure;
+          return enqueue(message);
+        };
+        return work(r);
+      });
+    await expect(uploadReceipts(ctx.deps, staff, input())).rejects.toBe(failure);
+    expect(ctx.data().receipts).toHaveLength(0);
+    expect(ctx.data().uploads).toHaveLength(0);
+    expect(ctx.data().files).toHaveLength(0);
+    expect(ctx.data().outbox).toHaveLength(0);
+    expect(ctx.storage.files.size).toBe(0);
+    expect(ctx.appLog.byAction('receipt.uploaded')).toHaveLength(0);
+    expect(ctx.appLog.byAction('receipt.upload_failed')).toMatchObject([
+      {
+        level: 'ERROR',
+        requestId: 'receipt-request',
+        details: {
+          stage: 'enqueue_mirror',
+          imageIndex: 1,
+          fileId: expect.any(String),
+          receiptId: expect.any(String),
+          imageCount: 2,
+          uploadedCount: 0,
+          storedImageCount: 2,
+          databaseStatus: 'rolled_back',
+          rolledBackCount: 2,
+          rolledBackReceiptIds: [expect.any(String), expect.any(String)],
+          duplicateCount: 0,
+          duplicateImageIndexes: [],
+          cleanup: { attemptedCount: 2, deletedCount: 2, failedImages: [] },
+          errorClass: 'Error',
+          errorCode: '08006',
+        },
+      },
+    ]);
+    expect(JSON.stringify(ctx.appLog.byAction('receipt.upload_failed'))).not.toContain('DB の内部情報');
+  });
+
+  it('画像保存の一部が失敗しても、遅れて完了した保存と失敗応答前に保存された画像を全て消す', async () => {
+    const put = ctx.storage.put.bind(ctx.storage);
+    const failure = Object.assign(new Error('保存先の内部情報(ログの本文には入れない)'), {
+      code: 'ECONNRESET',
+    });
+    let attempts = 0;
+    ctx.storage.put = async (key, contentType, body) => {
+      const index = attempts++;
+      if (index === 0) {
+        await put(key, contentType, body);
+        throw failure;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return put(key, contentType, body);
+    };
+    await expect(uploadReceipts(ctx.deps, staff, input())).rejects.toBe(failure);
+    expect(attempts).toBe(2);
+    expect(ctx.storage.files.size).toBe(0);
+    expect(ctx.data().receipts).toHaveLength(0);
+    expect(ctx.data().uploads).toHaveLength(0);
+    expect(ctx.appLog.byAction('receipt.uploaded')).toHaveLength(0);
+    expect(ctx.appLog.byAction('receipt.upload_failed')).toMatchObject([
+      {
+        requestId: 'receipt-request',
+        details: {
+          stage: 'store_images',
+          imageIndex: 0,
+          uploadedCount: 0,
+          storedImageCount: 1,
+          databaseStatus: 'not_started',
+          failedImages: [{ imageIndex: 0, fileId: expect.any(String), errorCode: 'ECONNRESET' }],
+          cleanup: { attemptedCount: 2, deletedCount: 2, failedImages: [] },
+          errorClass: 'Error',
+          errorCode: 'ECONNRESET',
+        },
+      },
+    ]);
+    expect(JSON.stringify(ctx.appLog.byAction('receipt.upload_failed'))).not.toContain(failure.message);
+  });
+
   it('領収書日時の月の出勤簿が締め済みなら1枚も登録せず 400 locked + WARN(画像を保存する前に断る)', async () => {
     ctx.data().lockedPeriods.push({ staffId: staff.staffId, yearMonth: '2026-09' });
     // 画像の保存まで進めば失敗する: 断る登録では画像を書かない
@@ -243,6 +434,20 @@ describe('uploadReceipts', () => {
     await expect(
       uploadReceipts(ctx.deps, staff, input({ images: [{ data: 'data:image/gif;base64,R0lGOD' }] })),
     ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(ctx.appLog.byAction('receipt.upload_failed')).toMatchObject([
+      {
+        level: 'WARN',
+        requestId: 'receipt-request',
+        details: {
+          stage: 'validate_images',
+          imageIndex: 0,
+          storedImageCount: 0,
+          databaseStatus: 'not_started',
+          errorCode: 'validation_failed',
+        },
+      },
+    ]);
+    expect(ctx.storage.files.size).toBe(0);
   });
 });
 

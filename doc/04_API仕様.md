@@ -245,6 +245,11 @@ exceljs は展開した XML の数十倍のメモリを使い、展開して30MB
 INFO `report.<daily|accident>.saved`(他人名義なら `targetStaffId`)。Google Chat の未設定は WARN
 `notification.gchat.not_configured`、送信失敗は ERROR `notification.gchat.failed`(保存は成功のまま)。
 
+`GET /history` の `items[].occurredAtIso` は DB の絶対時刻(UTC の ISO 文字列)、`timestamp` はその時刻を
+テナントのタイムゾーンで整形した `yyyy/MM/dd HH:mm`。日報の保存時の訪問日+開始時刻の解釈と同じ時刻帯を使い、
+固定 JST へ変換しない。事故報告・ヒヤリハットの記録日時は保存時刻のまま。画面は `timestamp` を日付・時刻に分けて表示するだけで、
+端末の時刻帯で再変換しない。DB の保存値・キーセットの順序は変えず、既存の GAS 取込データも書き換えない。
+
 ### 2.7 領収書 `/api/receipts`(`routes/receipts.ts`、全てログイン)
 
 | メソッド・パス | 契約(要求 / 応答) | 応答・エラー |
@@ -255,6 +260,31 @@ INFO `report.<daily|accident>.saved`(他人名義なら `targetStaffId`)。Googl
 
 画像の種類は data URL の申告ではなく中身の先頭バイトで判定する(JPEG・PNG・WebP)。保存の Content-Type・拡張子は判定した種類。
 日時のフォールバック: 画像ごとの `receiptDate`(表記を問わない)→ `receiptTimestamp` → `reportDate` + `startTime` → 登録時刻。`receiptTimestamp`・`reportDate` は実在する 2000〜2100年の日付だけ(外は 400)、`receiptDate` の年がこの範囲の外なら読めない表記と同じく次の候補にする。
+
+登録の診断ログ(全て `Actor.meta` の `requestId` で HTTP の `X-Request-Id`・プロセスログと結び付く):
+
+| 操作コード | レベル | 内容 |
+| --- | --- | --- |
+| `receipt.upload_received` | INFO | 要求の形の検証を通った受付。`uploadBatchId`・`customerId`・`imageCount`・`standalone` |
+| `receipt.uploaded` | INFO | 登録確定。受付件数 `imageCount`、保存成功の画像件数 `storedImageCount`、登録件数 `uploadedCount`、重複件数 `duplicateCount`、会社負担件数 `companyPaidCount`。`registeredImages` に `{ imageIndex, receiptId, fileId }`、`duplicateImageIndexes` に重複の画像番号、`cleanup` に重複画像の削除結果。`databaseStatus: committed` |
+| `receipt.upload_failed` | WARN / ERROR | 入力・対象の誤りは WARN、予期しない障害は ERROR。`stage`・対象の `imageIndex` と採番済みなら `receiptId` / `fileId`、`uploadedCount: 0`、`storedImageCount`、`errorLogDetails` の種類・理由コード。画像保存の失敗は `failedImages` に画像ごとのID・エラー種別/コード。DB の登録中の失敗は `databaseStatus: rolled_back` と `rolledBackReceiptIds` / `rolledBackCount`(確定前に書いた領収書)、画像保存前・途中は `not_started`。画像を保存した後の失敗には `cleanup` |
+| `receipt.upload_refused` | WARN | 締め済みの月による拒否。従来の `yearMonth`・`reason: period_locked` に、`stage`・保存済み画像件数・DB の状態、保存後の拒否なら巻き戻し・削除結果を付ける |
+| `receipt.upload_cleanup_failed` | ERROR | 不要な画像の削除失敗。`stage: delete_images`、`reason: storage_failed｜transaction_failed｜duplicate`、`databaseStatus`、`cleanup`。領収書の登録確定後(`duplicate`)でも登録の成功は変えない |
+
+- `uploadBatchId` は受付時に採番するため、失敗時は対応する DB 行が無い場合がある。全件重複の成功でもログには束IDを残す
+  (応答の `uploadBatchId` は従来どおり `null`)。`imageIndex` は要求の `images` の **0始まり**。特定の画像によらない失敗では省略か `null`。
+  登録途中の失敗の `duplicateCount` / `duplicateImageIndexes` は、失敗までに重複と確認できた分だけ(未処理分は数えない)。
+- `stage` は `request_validation`(JSON/契約)・`validate_images`(画像検証)・`check_period`(締め)・`store_images`(画像保存)・
+  `lookup_records`(スタッフ/顧客)・`create_upload`(束)・`write_file_record`(画像レコード)・`write_receipt`(領収書)・
+  `remove_duplicate_file_record`(重複画像レコードの除去)・`enqueue_mirror`(outbox)・`commit`(トランザクション確定)。
+  JSON/契約の拒否は usecase に入る前なので、束IDや本文由来の情報を残さず `reason: invalid_body` と件数0だけ。
+  未認証・回数制限は従来どおり `receipt.upload.access_denied` / `rate_limit.exceeded`。
+- `cleanup` は `{ attemptedCount, deletedCount, failedImages }`。`deletedCount` は削除要求の成功件数(元から画像が無い場合を含む)、
+  `failedImages` は `{ imageIndex, receiptId, fileId, errorClass, errorCode?, errorReason?, httpStatus? }`。
+  保存が一部で失敗した場合も全保存の完了を待ち、失敗応答の画像も保存されている可能性があるため、今回試みたキーを全て削除する。
+- Google Chat の未設定/失敗ログにも `requestId` と `uploadBatchId` を付ける。操作ログはトランザクション外で、
+  例外を投げない `AppLogPort` に書く。金額・店名・氏名・画像/base64・本文・認証情報・例外の文は `details` に入れない。
+  登録失敗の元例外は再送出し、既存の `onApiError` がプロセスログに記録する。
 
 一覧・画像・CSV(GAS版では管理者が「領収書一覧」シートと Drive で見ていたもの):
 

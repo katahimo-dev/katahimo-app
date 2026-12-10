@@ -11,7 +11,7 @@ export const customerHistoryItemSchema = z.object({
   id: idSchema,
   /** 記録日時(ISO8601)。 */
   occurredAtIso: z.string(),
-  /** 表示用 'yyyy/MM/dd HH:mm'(JST)。 */
+  /** 表示用 'yyyy/MM/dd HH:mm'(テナントのタイムゾーン。画面では再変換しない)。 */
   timestamp: z.string(),
   staff: z.string(),
   /** 書いたメモ */

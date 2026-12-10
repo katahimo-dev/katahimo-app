@@ -187,6 +187,8 @@ src/
 - **日付**: 業務日は端末の時刻帯に関係なく JST の `'YYYY-MM-DD'`(契約の `businessDateSchema`)。「今日」「いまの時刻」は
   `src/lib/date.ts`(`todayJst` / `jstHHmm` / `jstParts`。Intl の timeZone: Asia/Tokyo)、日付どうしの計算は
   `addDaysYmd` / `weekdayOfYmd`(UTCの暦で計算)を使い、`new Date().getDate()` のような端末の時刻帯の値は使わない。
+  「これまでの記録」の日時は API がテナントのタイムゾーンで整形した `timestamp` をそのまま分けて表示する
+  (`HistoryTimelineItem` / `splitHistoryTimestamp`)。`occurredAtIso` を端末の時刻帯や固定 JST で再変換しない。
 - **分けて読むJS**: 出勤簿タブと、そのあまり使わないダイアログ(今月のまとめ・まとめて取り込む・カレンダーと違うところ・領収書の一覧)は
   `React.lazy` で別のJSにし、手が空いたとき(`lib/idle.ts`)に先に読んでおく(開いたときに待たないように)。
 - コメント・コミットメッセージは日本語。

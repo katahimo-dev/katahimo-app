@@ -1,3 +1,4 @@
+import { customerHistoryResponseSchema } from '@katahimo/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SaveDailyReportInput } from './reports';
 import {
@@ -49,6 +50,46 @@ describe('保育日報・事故報告', () => {
     expect(ctx.data().outbox.map((m) => m.dedupeKey)).toEqual([`mirror.care_record:${saved.id}:1`]);
     expect(ctx.notifier.notifications).toHaveLength(1);
     expect(saved.rowVersion).toBe(1);
+  });
+
+  it.each([
+    ['Asia/Tokyo', '2026-11-27', '2026-11-27T08:00:00.000Z'],
+    ['America/Los_Angeles', '2026-11-27', '2026-11-28T01:00:00.000Z'],
+    ['America/Los_Angeles', '2026-07-27', '2026-07-28T00:00:00.000Z'],
+  ])('日報・事故報告の履歴は保存と同じテナント時刻帯で表示する(%s、%s)', async (timeZone, date, iso) => {
+    ctx.tenant.timezone = timeZone;
+    ctx.clock.now = new Date(iso);
+    const savedDaily = await saveDailyReport(
+      ctx.deps,
+      staff,
+      daily({ reportDate: date, startTime: '17:00', endTime: '18:00' }),
+    );
+    const savedAccident = await saveAccidentReport(ctx.deps, staff, {
+      customerId,
+      reportType: '事故報告',
+      targetName: '',
+      targetDob: '',
+      occurrenceTime: '16:00',
+      location: '',
+      accidentContent: '',
+      situation: '',
+      immediateResponse: '',
+      parentCorrespondence: '',
+      diagnosisTreatment: '',
+      prevention: '',
+      inputText: '',
+    });
+    expect(ctx.data().careRecords.map((row) => row.occurredAt.toISOString())).toEqual([iso, iso]);
+    // API と同じ JSON 化・応答の契約を通す。事故報告の記録日時は発生時刻ではなく保存時刻。
+    const page = customerHistoryResponseSchema.parse(
+      JSON.parse(JSON.stringify(await getCustomerHistory(ctx.deps, staff, customerId, null))),
+    );
+    for (const id of [savedDaily.id, savedAccident.id]) {
+      expect(page.items.find((item) => item.id === id)).toMatchObject({
+        occurredAtIso: iso,
+        timestamp: `${date.replaceAll('-', '/')} 17:00`,
+      });
+    }
   });
 
   it('通知が例外を投げても保存は成功する(通知は保存の成否に関わらない)', async () => {
