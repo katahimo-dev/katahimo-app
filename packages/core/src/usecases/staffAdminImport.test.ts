@@ -115,7 +115,7 @@ describe('スタッフの xlsx の取込・書き出し', () => {
       [
         ['ID', '氏名', 'メールアドレス', '電話', '自宅住所', '予定カレンダーID'],
         [hanako.id, '佐藤 花子', 'hanako@example.com', '', '住所不明', 'Hanako@Cutest.biz'],
-        [null, '新人 一郎', 'ichiro@example.com', '080', '東京都世田谷区', null],
+        [null, '新人 一郎', 'ichiro@example.com', '080-1234-5678', '東京都世田谷区', null],
       ],
       false,
     );
@@ -133,7 +133,7 @@ describe('スタッフの xlsx の取込・書き出し', () => {
     });
     expect(rows.find((s) => s.email === 'ichiro@example.com')).toMatchObject({
       role: 'staff',
-      phone: '080',
+      phone: '080-1234-5678',
       homeAddress: '東京都世田谷区',
       homeGeo: { lat: 35.6264, lng: 139.6336 },
     });
@@ -190,7 +190,7 @@ describe('スタッフの xlsx の取込・書き出し', () => {
     expect(perStaff).toHaveLength(2);
     for (const entry of perStaff) {
       const text = JSON.stringify(entry.details);
-      for (const value of ['ichiro', 'hanako', '住所不明', '世田谷', '080', 'cutest']) {
+      for (const value of ['ichiro', 'hanako', '住所不明', '世田谷', '080-1234-5678', 'cutest']) {
         expect(text).not.toContain(value);
       }
     }
