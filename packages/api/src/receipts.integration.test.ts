@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { receiptCancelRefusal, zonedBusinessDate } from '@katahimo/core/domain';
+import { newId, receiptCancelRefusal, zonedBusinessDate } from '@katahimo/core/domain';
 import { provisionTenant, registerStaff } from '@katahimo/core/usecases';
 import { closeDatabase, createDatabase } from '@katahimo/db';
 import { DrizzleTenantDirectory, DrizzleTenantProvisioning } from '@katahimo/db/repositories';
@@ -452,5 +452,36 @@ describe('API: 領収書の登録の回数の上限', () => {
     });
     expect(over.headers.get('retry-after')).not.toBeNull();
     expect((await send(fresh.other, '400')).status).toBe(200);
+  });
+});
+
+describe('API: 領収書の重複判定と ID の大文字・小文字', () => {
+  it('大文字で送った staffId・customerId でも、同じ内容は重複になる(ID は境界で小文字にそろえる)', async () => {
+    const d = await createTenant();
+    const customerId = await container.uow.run(d.id, (r) =>
+      r.customers
+        .create({ id: newId(), displayName: '佐藤 はな', familyName: '佐藤', givenName: 'はな' })
+        .then((row) => row.id),
+    );
+    const send = async (who: Member, ids: { staffId?: string; customerId: string }) => {
+      const res = await app.request('/api/receipts', {
+        method: 'POST',
+        headers: { Cookie: who.cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...ids,
+          images: [{ data: JPEG, amount: '1500', storeName: '薬局', receiptDate: '2026/09/12 10:00' }],
+        }),
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()) as { uploadedCount: number; duplicateCount: number };
+    };
+    expect(await send(d.staff, { customerId })).toMatchObject({ uploadedCount: 1, duplicateCount: 0 });
+    expect(await send(d.staff, { customerId: customerId.toUpperCase() })).toMatchObject({
+      uploadedCount: 0,
+      duplicateCount: 1,
+    });
+    expect(
+      await send(d.admin, { staffId: d.staff.id.toUpperCase(), customerId: customerId.toUpperCase() }),
+    ).toMatchObject({ uploadedCount: 0, duplicateCount: 1 });
   });
 });

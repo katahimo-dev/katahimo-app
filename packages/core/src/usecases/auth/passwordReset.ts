@@ -360,14 +360,16 @@ export type ConfirmPasswordResetResult =
    * 再設定した端末からはアカウントがロック中でもログインできるように)。
    */
   | { ok: true; deviceToken: { value: string; expiresAt: Date } }
-  | { ok: false; reason: 'invalid_code' | 'expired' | 'too_many_attempts' }
-  /** 送信元IP単位の上限だけ(アカウント単位の上限は invalid_code と同じ結果にする)。 */
+  /**
+   * 試行回数の上限・アカウント単位の上限も invalid_code(無いアカウントと同じ結果にし、アカウントの有無や
+   * 2つのメールが同じスタッフであることを分からせない。理由はログにだけ残す)。expired は正しいコードのときだけ。
+   */
+  | { ok: false; reason: 'invalid_code' | 'expired' }
+  /** 送信元IP単位の上限だけ。 */
   | { ok: false; reason: 'rate_limited'; retryAfterMs: number }
   | { ok: false; reason: 'weak_password'; violation: PasswordPolicyViolation };
 
-type ConfirmOutcome =
-  | { ok: true }
-  | { ok: false; reason: 'invalid_code' | 'expired' | 'too_many_attempts'; log: string };
+type ConfirmOutcome = { ok: true } | { ok: false; reason: 'invalid_code' | 'expired'; log: string };
 
 /**
  * 認証コードを確かめて新しいパスワードを設定する(GAS版 Auth.js resetPasswordWithCode)。
@@ -444,13 +446,12 @@ export async function confirmPasswordReset(
     if (!attempt) {
       // 試行回数の上限、または並列の要求が先にコードを使用・無効化した
       await r.passwordResetCodes.markUsed(latest.id, now);
-      return { ok: false, reason: 'too_many_attempts', log: 'too_many_attempts' };
+      return { ok: false, reason: 'invalid_code', log: 'too_many_attempts' };
     }
     if (!sameHash(hashed, attempt.codeHash)) {
       const exhausted = attempt.attemptCount >= attempt.maxAttempts;
       if (exhausted) await r.passwordResetCodes.markUsed(attempt.id, now);
-      const reason = exhausted ? 'too_many_attempts' : 'invalid_code';
-      return { ok: false, reason, log: reason };
+      return { ok: false, reason: 'invalid_code', log: exhausted ? 'too_many_attempts' : 'invalid_code' };
     }
     if (!(await r.passwordResetCodes.consume(attempt.id, now))) {
       return { ok: false, reason: 'invalid_code', log: 'already_used' };

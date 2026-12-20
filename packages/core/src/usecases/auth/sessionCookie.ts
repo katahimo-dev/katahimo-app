@@ -6,7 +6,8 @@ import { createHash, randomBytes } from 'node:crypto';
  * セッションを使えないため、平文で持ってよい。
  */
 const SEPARATOR = '.';
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// 小文字だけ(発行する値は常に小文字。大文字を通すと、同じセッションで回数制限のキーだけ別の値にできる)
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function issueSessionToken(): string {
   return randomBytes(32).toString('hex');

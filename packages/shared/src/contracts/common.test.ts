@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { attendanceRowDataSchema } from './attendance';
-import { freeText, recordDateSchema, stripControlChars } from './common';
+import { freeText, idSchema, recordDateSchema, stripControlChars } from './common';
 import { receiptTimestampSchema, uploadReceiptsRequestSchema } from './receipts';
 import { saveDailyReportRequestSchema } from './reports';
 
@@ -64,5 +64,25 @@ describe('記録の日付(日報の訪問日・領収書の日時)', () => {
       });
     expect(upload('あ'.repeat(2000)).success).toBe(true);
     expect(upload('あ'.repeat(2001)).success).toBe(false);
+  });
+});
+
+describe('ID(UUID)', () => {
+  const lower = '01890a5d-ac96-774b-bcce-b302099a8057';
+
+  it('大文字の UUID は小文字にそろえる(同じ ID を別の文字列として扱わない。領収書の重複判定のキー等)', () => {
+    expect(idSchema.parse(lower.toUpperCase())).toBe(lower);
+    expect(idSchema.parse(lower)).toBe(lower);
+    expect(idSchema.safeParse('not-a-uuid').success).toBe(false);
+  });
+
+  it('領収書の登録の staffId・customerId も小文字になる', () => {
+    const parsed = uploadReceiptsRequestSchema.parse({
+      staffId: lower.toUpperCase(),
+      customerId: lower.toUpperCase(),
+      images: [{ data: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' }],
+    });
+    expect(parsed.staffId).toBe(lower);
+    expect(parsed.customerId).toBe(lower);
   });
 });

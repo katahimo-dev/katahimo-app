@@ -62,6 +62,13 @@ const PASSWORD_CHANGE_LOCKED_MESSAGE =
 const RESET_RATE_LIMITED_MESSAGE =
   'パスワード再設定の要求が多すぎます。しばらく待ってから再度お試しください。';
 
+/**
+ * 誤ったコード・使い切ったコード・無いアカウント・アカウント単位の上限で共通の文面(区別するとアカウントの有無が分かる)。
+ * 入力回数を使い切った本人も次に何をすればよいか分かるように、発行し直しを案内する。
+ */
+const INVALID_RESET_CODE_MESSAGE =
+  '無効な認証コードです。何度も失敗するときは、認証コードを発行し直してください';
+
 /** 再設定コードの発行要求への応答(アカウントの有無を伝えないため常に同じ文面)。 */
 const RESET_REQUEST_ACCEPTED_MESSAGE =
   '登録されているメールアドレスであれば、認証コードを送信しました。メールをご確認ください(有効期限30分)。';
@@ -191,9 +198,7 @@ export function createAuthRoutes(container: Container) {
           ? PASSWORD_POLICY_MESSAGES[result.violation]
           : result.reason === 'expired'
             ? '認証コードの有効期限が切れています'
-            : result.reason === 'too_many_attempts'
-              ? '認証コードの入力回数が上限を超えました。もう一度認証コードを発行してください'
-              : '無効な認証コードです';
+            : INVALID_RESET_CODE_MESSAGE;
       return apiError(c, 400, 'validation_failed', message);
     }
     setDeviceCookie(c, container, result.deviceToken.value, result.deviceToken.expiresAt);

@@ -44,10 +44,6 @@ const envSchema = z.object({
   /** Cloud Run が付けるリビジョン名(AI 生成の記録にアプリの版として残す。ローカルは未設定)。 */
   K_REVISION: z.preprocess(emptyToUndefined, z.string().max(200).optional()),
 
-  // Google Chat Incoming Webhook の既定(テナントが管理者設定で保存していない場合)。未設定なら通知しない。
-  GCHAT_REPORT_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.string().optional()),
-  GCHAT_RECEIPT_WEBHOOK_URL: z.preprocess(emptyToUndefined, z.string().optional()),
-
   // outbox を処理する Cloud Run のジョブ(projects/<p>/locations/<r>/jobs/katahimo-outbox-drain)。outbox に積んだ操作の
   // コミットの後に Cloud Run Admin API の jobs.run で1回の実行を頼む(doc/05_バッチ・外部連携.md 2章)。本番は必須。
   // 未設定(ローカル開発)なら頼まず、outbox は pnpm worker(ローカル専用の見回り)か pnpm outbox:once で処理する。

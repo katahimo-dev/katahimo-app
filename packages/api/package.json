@@ -25,7 +25,7 @@
     "ai:compare": "tsx src/scripts/aiCompare.ts"
   },
   "dependencies": {
-    "@hono/node-server": "^1.13.7",
+    "@hono/node-server": "^1.19.20",
     "@katahimo/core": "workspace:*",
     "@katahimo/db": "workspace:*",
     "@katahimo/ingestion": "workspace:*",
@@ -35,7 +35,7 @@
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.45.3",
     "exceljs": "^4.4.0",
-    "hono": "^4.13.12",
+    "hono": "^4.13.27",
     "zod": "^3.24.1"
   },
   "devDependencies": {

@@ -497,6 +497,20 @@ describe('活動記録', () => {
     expect(revisions.map((v) => [v.body.inputText, v.changed_by])).toEqual([['v1', staffId]]);
   });
 
+  it('アプリは記録を消せない(消して同じ ID で本文を差し替え、履歴を残さずに改ざんできない)', async () => {
+    const a = await createTenant();
+    const recordId = await uow.run(a, async (r) =>
+      insertRecord(r, await createStaff(r), await createCustomer(r), 'submitted'),
+    );
+    const remove = withTenant(app, a, (tx) =>
+      tx.execute(sql`delete from care_records where id = ${recordId}`),
+    );
+    expect(await sqlState(remove)).toBe('42501');
+    expect(
+      await withTenant(app, a, (tx) => count(tx as never, sql`select count(*) as n from care_records`)),
+    ).toBe(1);
+  });
+
   it('確定済み(locked)の記録は本文以外も含めて変更・削除できず、locked から戻せない(KH002)', async () => {
     const a = await createTenant();
     const recordId = await uow.run(a, async (r) =>
@@ -505,11 +519,15 @@ describe('活動記録', () => {
     const attempts = [
       sql`update care_records set risk_rating = 2 where id = ${recordId}`,
       sql`update care_records set status = 'submitted' where id = ${recordId}`,
-      sql`delete from care_records where id = ${recordId}`,
     ];
     for (const statement of attempts) {
       expect(await sqlState(withTenant(app, a, (tx) => tx.execute(statement)))).toBe('KH002');
     }
+    // アプリには DELETE が無いので、削除はトリガーで止まることを所有者の接続で確かめる
+    const remove = withTenant(owner, a, (tx) =>
+      tx.execute(sql`delete from care_records where id = ${recordId}`),
+    );
+    expect(await sqlState(remove)).toBe('KH002');
     await expect(uow.run(a, (r) => r.careRecords.update(recordId, { riskRating: 3 }))).rejects.toMatchObject({
       code: 'locked',
       reason: 'record_locked',
@@ -539,8 +557,8 @@ describe('活動記録', () => {
       [submitted, 1, 1],
       [submitted, 2, 2],
     ]);
-    // 履歴のある記録は消せない(履歴が記録と一緒に消えない)
-    const remove = withTenant(app, a, (tx) =>
+    // 履歴のある記録は所有者でも消せない(履歴が記録と一緒に消えない)
+    const remove = withTenant(owner, a, (tx) =>
       tx.execute(sql`delete from care_records where id = ${submitted}`),
     );
     expect(await sqlState(remove)).toBe('23503');
