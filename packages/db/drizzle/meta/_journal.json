@@ -43,6 +43,13 @@
       "when": 1796907755668,
       "tag": "0005_openai_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797763215802,
+      "tag": "0006_care_records_no_delete",
+      "breakpoints": true
     }
   ]
 }

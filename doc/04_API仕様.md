@@ -91,7 +91,7 @@ exceljs は展開した XML の数十倍のメモリを使い、展開して30MB
 | `password_reset_request_account` | アカウント(分かればテナント + スタッフ = 主・サブのメールで同じ枠、分からなければテナントslug + ログインID) | 1時間に5回 | 何もせず同じ応答(既存のコードに触れない) | `RATE_LIMIT_PASSWORD_RESET_REQUESTS_PER_ACCOUNT` |
 | `password_reset_request_account_ip_day` | `password_reset_request_account` のキー × 送信元IP(1つの送信元からのメールの送り続けを止める。別のネットワークの本人は止めない) | 1日10回 | 同上 | `RATE_LIMIT_PASSWORD_RESET_REQUESTS_PER_ACCOUNT_IP_DAY` |
 | `password_reset_request_ip` | IP | 1時間に20回 | 429 | `RATE_LIMIT_PASSWORD_RESET_REQUESTS_PER_IP` |
-| `password_reset_confirm_account` | アカウント(発行要求と同じ考え方) | 1時間に20回 | 誤ったコードと同じ 400「無効な認証コードです」(コードに触れない。429 にすると2つのメールが同じスタッフと分かるため) | — |
+| `password_reset_confirm_account` | アカウント(発行要求と同じ考え方) | 1時間に20回 | 誤ったコードと同じ 400「無効な認証コードです。何度も失敗するときは、認証コードを発行し直してください」(コードに触れない。429 にすると2つのメールが同じスタッフと分かるため) | — |
 | `password_reset_confirm_ip` | IP | 1時間に50回 | 429 | — |
 | `password_guide_staff` / `_day` | テナント + 送り先のスタッフ(管理者のパスワード設定の案内。本人の再設定の要求とは別の枠) | 1時間に5回 / 1日20回 | 429 | — |
 | `password_change_failure_staff` | テナント + スタッフ(パスワード変更で現在のパスワードを誤った回。照合の前に枠を取り、一致した回は数え直す) | 15分に5回 → 15分ロック | 429「現在のパスワードの誤りが続いたため、一時的にパスワードを変更できません。…」(正しいパスワードでも) | — |
@@ -191,7 +191,7 @@ exceljs は展開した XML の数十倍のメモリを使い、展開して30MB
 | `POST /logout` | 誰でも | — / `okResponseSchema` | `{ ok: true }`。セッションを失効しセッションの Cookie を消す(「この端末」の印の Cookie は残す) | INFO `auth.logout` |
 | `POST /change-password` | ログイン | `changePasswordRequestSchema`(`currentPassword`・`newPassword` 8〜128文字)/ `changePasswordResponseSchema` | 400「現在のパスワードが正しくありません」・長さの規則、429(現在のパスワードの誤りが15分に5回を超えた。1.5 `password_change_failure_staff`)。操作中以外のセッションを失効し、「この端末」の印の Cookie を作り直す(1.2) | SECURITY `auth.password_change.succeeded` / `.failed`、WARN `.locked` / `.lockout_started` |
 | `POST /password-reset/request` | 誰でも | `passwordResetRequestSchema`(`tenantSlug`・`email`)/ `passwordResetRequestResponseSchema` | 常に `{ ok: true, message }`。IP の上限だけ 429 | SECURITY `auth.password_reset.requested`、WARN `.request_rejected` |
-| `POST /password-reset/confirm` | 誰でも | `passwordResetConfirmSchema`(`tenantSlug`・`email`・`code` 8桁の数字(移行のあいだだけ6桁も受け付ける。`PASSWORD_RESET_CODE_PATTERN`)・`newPassword`)/ `passwordResetConfirmResponseSchema` | `{ ok: true, message }` + この端末の「この端末」の印の Cookie(新しいパスワードで作り直す。1.2)。400「無効な認証コードです」(アカウント単位の確認の上限も同じ)/「認証コードの有効期限が切れています」/入力回数の上限、429(送信元IPの上限だけ) | SECURITY `auth.password_reset.completed`、WARN `.failed` |
+| `POST /password-reset/confirm` | 誰でも | `passwordResetConfirmSchema`(`tenantSlug`・`email`・`code` 8桁の数字(移行のあいだだけ6桁も受け付ける。`PASSWORD_RESET_CODE_PATTERN`)・`newPassword`)/ `passwordResetConfirmResponseSchema` | `{ ok: true, message }` + この端末の「この端末」の印の Cookie(新しいパスワードで作り直す。1.2)。400「無効な認証コードです。何度も失敗するときは、認証コードを発行し直してください」(コードの入力回数の上限・アカウント単位の確認の上限・無いアカウントも同じ文面。区別するとアカウントの有無が分かるため。理由はログの `reason` にだけ残す)/「認証コードの有効期限が切れています」(正しいコードのときだけ)、429(送信元IPの上限だけ) | SECURITY `auth.password_reset.completed`、WARN `.failed` |
 
 ### 2.3 お客様 `/api/customers`(`routes/customers.ts`、全てログイン)
 

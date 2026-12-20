@@ -153,6 +153,21 @@ describe('パスワード再設定', () => {
     });
   });
 
+  it('コードを使い切った入力への応答は、無いアカウントへの応答と同じ(アカウントの有無・2つのメールの結び付きが分からない)', async () => {
+    await request();
+    const code = lastCode();
+    let exhausting: Awaited<ReturnType<typeof confirm>> | undefined;
+    for (let i = 0; i < RESET_CODE_MAX_ATTEMPTS; i++) exhausting = await confirm(wrongCodeFor(code));
+    const unknown = await confirm(wrongCodeFor(code), 'brand-new-pass', 'nobody@example.com');
+    expect(exhausting).toEqual(unknown);
+    // 使い切った後の入力(サブメールでも)も同じ
+    expect(await confirm(code, 'brand-new-pass', 'hanako@cutest.biz')).toEqual(unknown);
+    // 理由はログにだけ残す
+    expect(
+      ctx.appLog.entries.filter((e) => e.action === 'auth.password_reset.failed').at(-3)?.details,
+    ).toEqual({ reason: 'too_many_attempts' });
+  });
+
   it(`${RESET_CODE_MAX_ATTEMPTS}回目の入力が正しいコードなら再設定できる(正しい入力も1回に数える)`, async () => {
     await request();
     const code = lastCode();

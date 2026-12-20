@@ -290,7 +290,7 @@ describe('API: パスワード再設定と「この端末」の印', () => {
     expect(limited.headers.get('retry-after')).toBeNull();
     expect(await limited.json()).toMatchObject({
       code: 'validation_failed',
-      message: '無効な認証コードです',
+      message: '無効な認証コードです。何度も失敗するときは、認証コードを発行し直してください',
     });
   });
 });

@@ -23,7 +23,7 @@ allowBuilds:
 # まだ修正版を要求していないため、修正版に固定する。依存元を更新して不要になったら削除する。
 overrides:
   # GHSA: qs の arrayLimit/深さ制限の回避(googleapis-common 経由)
-  'qs@<6.16.0': ^6.16.0
+  'qs@<6.16.1': ^6.16.1
   # GHSA: uuid v3/v5/v6 のバッファ境界チェック不足(gaxios 経由。v4 しか使わないが修正版に揃える)
   'uuid@<11.1.1': ^11.1.1
   # GHSA: brace-expansion の ReDoS・無限ループ(exceljs → archiver → readdir-glob → minimatch 経由)

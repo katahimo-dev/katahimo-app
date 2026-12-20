@@ -161,7 +161,6 @@ export function createContainer(env: Env, db: Database): Container {
   });
   console.info(`予定・ルート計算の実装: ${scheduleServices.provider}`);
 
-  const webhookFallback = { report: env.GCHAT_REPORT_WEBHOOK_URL, receipt: env.GCHAT_RECEIPT_WEBHOOK_URL };
   return {
     uow,
     outboxDrain,
@@ -171,16 +170,14 @@ export function createContainer(env: Env, db: Database): Container {
     passwordHasher: argon2PasswordHasher,
     storage: createStoragePort(env),
     notifier: new WebhookNotifierPort({
-      // テナントが管理者設定で保存した URL(tenant_secrets)を優先し、無い・開けない・読めないときは .env の既定
-      async resolve(tenantId, channel) {
-        const name = channel === 'report' ? 'gchat_report_webhook' : 'gchat_receipt_webhook';
-        try {
-          const saved = await readTenantSecret({ uow, secretBox, appLog }, tenantId, name);
-          return saved || webhookFallback[channel];
-        } catch {
-          return webhookFallback[channel];
-        }
-      },
+      // テナントが管理者設定で保存した URL(tenant_secrets)だけ。無い・開けないときは送らない(not_configured)。
+      // テナントをまたぐ既定の送信先は持たない(1つのスペースに全テナントの日報が届いてしまうため)
+      resolve: (tenantId, channel) =>
+        readTenantSecret(
+          { uow, secretBox, appLog },
+          tenantId,
+          channel === 'report' ? 'gchat_report_webhook' : 'gchat_receipt_webhook',
+        ),
     }),
     resetCodeSecret: deriveSecret(env.SESSION_SECRET, 'katahimo/password-reset-code/v1'),
     deviceTrustSecret: deriveSecret(env.SESSION_SECRET, 'katahimo/device-trust/v1'),

@@ -21,8 +21,11 @@ export const apiErrorSchema = z.object({
 });
 export type ApiError = z.infer<typeof apiErrorSchema>;
 
-/** リソースの識別子(UUID。アプリが UUIDv7 で採番する)。 */
-export const idSchema = z.string().uuid();
+/**
+ * リソースの識別子(UUID。アプリが UUIDv7 で採番する)。大文字で送られても小文字にそろえる(DB の uuid 型は大文字・
+ * 小文字を区別しないが、アプリ側で文字列のまま比べる・ハッシュにする値(領収書の重複判定のキー等)は別の値になるため)。
+ */
+export const idSchema = z.string().uuid().toLowerCase();
 
 /** 'YYYY-MM-DD' 形式の日付文字列(JST基準の業務日)。 */
 export const businessDateSchema = z

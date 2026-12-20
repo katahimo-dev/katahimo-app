@@ -2,8 +2,8 @@ import { isGoogleChatWebhookUrl } from '@katahimo/core/domain';
 import type { NotificationChannel, NotifierPort, NotifyResult } from '@katahimo/core/ports';
 
 /**
- * チャンネルごとのWebhook URLを解決する。テナントが管理者設定画面で独自のURLを保存していれば
- * それを、無ければ.env設定(呼び出し側の実装がフォールバックを持つ)を返す想定。
+ * チャンネルごとのWebhook URLを解決する。テナントが管理者設定画面で保存したURLだけを返す
+ * (無ければ空 = 送らない。テナントをまたぐ既定の送信先は持たない)。
  */
 export interface WebhookUrlResolver {
   resolve(tenantId: string, channel: NotificationChannel): Promise<string | undefined>;
@@ -18,7 +18,7 @@ const DEFAULT_TIMEOUT_MS = 10_000;
  * testMode(GAS版Script Properties TEST_MODEに相当)では送信をスキップする。
  *
  * 送信先は Google Chat の Webhook URL(https://chat.googleapis.com/v1/spaces/...)に限り、リダイレクトは
- * 追わない(保存時の検証をすり抜けた値や.envの設定ミスでも、任意のURLへ送らないようにするため)。
+ * 追わない(保存時の検証をすり抜けた値でも、任意のURLへ送らないようにするため)。
  * 失敗時の結果には応答本文を含めない(HTTPステータスだけ。アプリログに外部の応答を残さない)。
  */
 export class WebhookNotifierPort implements NotifierPort {

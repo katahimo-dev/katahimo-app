@@ -7,6 +7,15 @@
 - 日報・事故報告の AI の下書きと領収書の読み取りに、Gemini の代わりに OpenAI を使えるようにした(GAS版 Ver. 1.1.58 と同じ)。🛠 管理 →「🤖 AI → AI・APIキー」(旧「APIキー」)で使うAIを「Gemini」「OpenAI」から選び、OpenAI のときは API キーと、日報・事故報告に使うモデル・領収書の読み取りに使うモデル(画像を読めるモデルだけ)を「一覧を読む」で読んだ一覧から選ぶ。OpenAI では自動のモデルの切り替えはしない。キーは Gemini と同じく封をして保存し(`tenant_secrets` の `openai_api_key`)、伏せ字だけを返す。保存の前にキーと選んだモデルを OpenAI のモデル一覧(`GET /v1/models`、課金なし)で確かめ、使えなければ保存しない(GAS版は確かめない)。OpenAI 側には入力を保存させない(`store: false`)。新しい API `POST /api/settings/admin/ai`・`POST /api/settings/admin/openai-models`、操作ログ `settings.ai.changed` / `settings.openai_api_key.changed` / `settings.ai.save_rejected` / `settings.openai_key.verify_failed` / `settings.openai_models.list_failed`。公開デモでは使うAIの切り替えを断る(訪問者のメモが別のアカウントへ送られないように)。(`doc/02_機能仕様.md` 10.3、`doc/05_バッチ・外部連携.md` 6章)
 - マイグレーション `0005_openai_provider`: `tenant_settings` に `ai_provider`(既定 `gemini`)・`openai_report_model`・`openai_ocr_model` を足し、`tenant_secrets.name` に `openai_api_key` を足す。既存のテナントは Gemini のまま動く。
 
+### セキュリティ
+
+- マイグレーション `0006_care_records_no_delete`: アプリのロール(`katahimo_app`)から `care_records` の DELETE を外した。確定前の記録は消して同じ ID で入れ直せたため、API が乗っ取られると提出済みの日報・事故報告を変更履歴(`care_record_revisions`)を残さずに書き換えられた。アプリのコードは記録を消さないので動作は変わらない。
+- パスワード再設定の確認(`POST /api/auth/password-reset/confirm`)で、コードの入力回数を使い切ったときも「無効な認証コードです。何度も失敗するときは、認証コードを発行し直してください」を返すようにした。今までは実在するアカウントだけ「入力回数が上限を超えました」と返し、アカウントの有無と、2つのメールアドレスが同じスタッフであることが外から分かった。理由は操作ログにだけ残す。
+- Google Chat の通知先の全テナント共通の既定(`GCHAT_REPORT_WEBHOOK_URL`・`GCHAT_RECEIPT_WEBHOOK_URL`)を廃止した。通知先を保存していないテナントの日報・領収書の通知が、1つのスペースに集まる作りだった。通知先はテナントごとに 🛠 管理 →「🔔 通知先」で保存したものだけを使い、無ければ送らない。**運用**: この2つの環境変数を設定していた環境は、管理画面で保存し直す。
+- ID(UUID)を受け取るときに小文字へそろえるようにした。大文字で送ると領収書の重複判定のキーが別の値になり、同じ領収書を二重に登録できた。
+- セッションの Cookie のテナントIDは小文字だけを受け付けるようにした。大文字に書き換えても同じセッションとして通り、スタッフごとの回数制限(AI の回数、パスワード変更の誤り回数など)を別の枠で数え直させられた。
+- 依存パッケージを更新した: `hono` 4.13.27(ワイルドカードのミドルウェアが飛ばされうる GHSA-h7mg-cq63-vhpq ほか)、`@hono/node-server` 1.19.20、`nodemailer` 10.6.7、`qs` 6.17.2。
+
 ### 変更
 
 - AI のキーの確かめの回数制限を `gemini_key_save_staff`(1時間20回)から `ai_key_check_staff`(1時間30回)に変え、Gemini のキーの保存・使うAIの保存・OpenAI のモデルの一覧で共有する。
