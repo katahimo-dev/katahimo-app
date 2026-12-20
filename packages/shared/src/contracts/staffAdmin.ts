@@ -13,7 +13,7 @@ export const GENDERS = ['female', 'male', 'other', 'unknown'] as const;
 export type Gender = (typeof GENDERS)[number];
 export const genderSchema = z.enum(GENDERS);
 
-const emailSchema = z.string().trim().email('メールアドレスの形式が正しくありません');
+const emailSchema = z.string().trim().pipe(z.email('メールアドレスの形式が正しくありません'));
 const nameSchema = freeText(z.string().trim().min(1, '氏名を入力してください').max(100, '氏名が長すぎます'));
 /** 空欄は null(値の削除)にそろえる任意の文字列。 */
 const optionalText = (max: number, message: string) =>
@@ -113,7 +113,7 @@ export const updateStaffRequestSchema = z
   .partial()
   .extend({ rowVersion: z.number().int().nonnegative().optional() })
   .refine((v) => Object.keys(v).some((key) => key !== 'rowVersion'), {
-    message: '更新する項目がありません',
+    error: '更新する項目がありません',
   });
 export type UpdateStaffRequest = z.input<typeof updateStaffRequestSchema>;
 

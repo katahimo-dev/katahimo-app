@@ -45,7 +45,7 @@ const envSchema = z.object({
   // ログイン画面の URL として書く(未設定なら URL は書かず、法人IDだけを書く)。
   APP_PUBLIC_URL: z.preprocess(
     emptyToUndefined,
-    z.string().url('APP_PUBLIC_URL は URL で指定してください').optional(),
+    z.url('APP_PUBLIC_URL は URL で指定してください').optional(),
   ),
 
   // Web Push(翌日の予定のお知らせ・テスト通知)の送信: VAPID の秘密鍵と連絡先。公開鍵(VAPID_PUBLIC_KEY)と

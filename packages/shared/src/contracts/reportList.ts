@@ -61,7 +61,7 @@ const reportCriteriaShape = {
 
 const rangeRefine = <T extends { from?: string | undefined; to?: string | undefined }>(q: T) =>
   !q.from || !q.to || q.from <= q.to;
-const rangeMessage = { message: '期間の開始日は終了日より前にしてください', path: ['from'] };
+const rangeMessage = { error: '期間の開始日は終了日より前にしてください', path: ['from'] };
 
 /**
  * GET /api/reports の条件。
@@ -94,7 +94,7 @@ export const reportCsvQuerySchema = z
   })
   .refine(rangeRefine, rangeMessage)
   .refine((q) => !q.kind || (q.sheet === 'daily') === (q.kind === 'daily_report'), {
-    message: '書き出す形と種類が合っていません',
+    error: '書き出す形と種類が合っていません',
     path: ['kind'],
   });
 export type ReportCsvQuery = z.input<typeof reportCsvQuerySchema>;

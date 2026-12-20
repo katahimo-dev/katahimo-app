@@ -104,11 +104,11 @@ export const reportKeywordInputSchema = z
     sortOrder,
   })
   .refine((k) => k.ageFromMonths <= k.ageToMonths, {
-    message: '年齢の下限は上限以下にしてください',
+    error: '年齢の下限は上限以下にしてください',
     path: ['ageToMonths'],
   })
   .refine((k) => k.educationLevelMin <= k.educationLevelMax, {
-    message: '★の下限は上限以下にしてください',
+    error: '★の下限は上限以下にしてください',
     path: ['educationLevelMax'],
   });
 export type ReportKeywordInput = z.output<typeof reportKeywordInputSchema>;
@@ -130,7 +130,7 @@ export const reportAgeBandInputSchema = z
     sortOrder,
   })
   .refine((b) => b.ageFromMonths < b.ageToMonths, {
-    message: '月齢範囲の下限は上限より小さくしてください',
+    error: '月齢範囲の下限は上限より小さくしてください',
     path: ['ageToMonths'],
   });
 export type ReportAgeBandInput = z.output<typeof reportAgeBandInputSchema>;
@@ -156,7 +156,7 @@ export const reportEducationLevelInputSchema = z
     exampleDirection: optionalText(500),
   })
   .refine((l) => l.keywordsMin <= l.keywordsMax, {
-    message: '教育語の数の下限は上限以下にしてください',
+    error: '教育語の数の下限は上限以下にしてください',
     path: ['keywordsMax'],
   });
 export type ReportEducationLevelInput = z.output<typeof reportEducationLevelInputSchema>;
@@ -185,7 +185,7 @@ export const reportPhraseInputSchema = z
     note: optionalText(200),
     sortOrder,
   })
-  .refine((p) => p.psiMin <= p.psiMax, { message: 'PSIの下限は上限以下にしてください', path: ['psiMax'] })
+  .refine((p) => p.psiMin <= p.psiMax, { error: 'PSIの下限は上限以下にしてください', path: ['psiMax'] })
   .transform((p) => (p.kind === 'avoid' ? { ...p, psiMin: REPORT_LEVEL_MIN, psiMax: REPORT_LEVEL_MAX } : p));
 export type ReportPhraseInput = z.output<typeof reportPhraseInputSchema>;
 
@@ -415,7 +415,7 @@ export type ReportAiImportResponse = z.infer<typeof reportAiImportResponseSchema
 /** GET /api/admin/report-ai/usage.csv の期間(教育キーワードの候補・使用の回数。366日まで)。 */
 export const reportAiUsageQuerySchema = z
   .object({ from: businessDateSchema, to: businessDateSchema })
-  .refine((q) => q.from <= q.to, { message: '期間の開始日は終了日より前にしてください', path: ['from'] });
+  .refine((q) => q.from <= q.to, { error: '期間の開始日は終了日より前にしてください', path: ['from'] });
 export type ReportAiUsageQuery = z.infer<typeof reportAiUsageQuerySchema>;
 export const REPORT_AI_USAGE_MAX_RANGE_DAYS = 366;
 

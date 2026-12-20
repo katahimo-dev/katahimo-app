@@ -158,7 +158,7 @@ function failureOf(
   return new NetworkError(`${method} ${url} が ${res.status} を返しました`, res.status);
 }
 
-async function request<S extends z.ZodTypeAny>(
+async function request<S extends z.ZodType>(
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   schema: S,
@@ -236,19 +236,19 @@ async function download(
 }
 
 export const api = {
-  get<S extends z.ZodTypeAny>(path: string, schema: S, query?: Query, options?: RequestOptions) {
+  get<S extends z.ZodType>(path: string, schema: S, query?: Query, options?: RequestOptions) {
     return request('GET', buildUrl(path, query), schema, undefined, options);
   },
-  post<S extends z.ZodTypeAny>(path: string, schema: S, body: unknown = {}, options?: RequestOptions) {
+  post<S extends z.ZodType>(path: string, schema: S, body: unknown = {}, options?: RequestOptions) {
     return request('POST', path, schema, body, options);
   },
-  put<S extends z.ZodTypeAny>(path: string, schema: S, body: unknown = {}, options?: RequestOptions) {
+  put<S extends z.ZodType>(path: string, schema: S, body: unknown = {}, options?: RequestOptions) {
     return request('PUT', path, schema, body, options);
   },
-  patch<S extends z.ZodTypeAny>(path: string, schema: S, body: unknown = {}, options?: RequestOptions) {
+  patch<S extends z.ZodType>(path: string, schema: S, body: unknown = {}, options?: RequestOptions) {
     return request('PATCH', path, schema, body, options);
   },
-  delete<S extends z.ZodTypeAny>(path: string, schema: S, body?: unknown, options?: RequestOptions) {
+  delete<S extends z.ZodType>(path: string, schema: S, body?: unknown, options?: RequestOptions) {
     return request('DELETE', path, schema, body, options);
   },
   download,

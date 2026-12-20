@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { attendanceRowDataSchema } from './attendance';
 import { freeText, idSchema, recordDateSchema, stripControlChars } from './common';
+import { integrationCustomersRequestSchema } from './integrations';
 import { receiptTimestampSchema, uploadReceiptsRequestSchema } from './receipts';
 import { saveDailyReportRequestSchema } from './reports';
 
@@ -76,6 +77,11 @@ describe('ID(UUID)', () => {
     expect(idSchema.safeParse('not-a-uuid').success).toBe(false);
   });
 
+  it('RFC 9562 の版・変種のビットを持たない 16進数の並びは ID として受け付けない(アプリが採番しない値)', () => {
+    expect(idSchema.safeParse('6f1c2b3a-1d2e-4f5a-9b8c-7d6e5f4a3b2c').success).toBe(true);
+    expect(idSchema.safeParse('01234567-89ab-cdef-0123-456789abcdef').success).toBe(false);
+  });
+
   it('領収書の登録の staffId・customerId も小文字になる', () => {
     const parsed = uploadReceiptsRequestSchema.parse({
       staffId: lower.toUpperCase(),
@@ -84,5 +90,17 @@ describe('ID(UUID)', () => {
     });
     expect(parsed.staffId).toBe(lower);
     expect(parsed.customerId).toBe(lower);
+  });
+});
+
+describe('キーを検証する record', () => {
+  it('キーの誤りはキーのスキーマのメッセージで返す(zod の英語の既定のメッセージにしない)', () => {
+    const parsed = integrationCustomersRequestSchema.safeParse({
+      customers: [{ externalId: 'c1', familyName: '山田', attributes: { 'Bad Key': 'x' } }],
+    });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues.map((issue) => [issue.path.join('.'), issue.message])).toEqual([
+      ['customers.0.attributes.Bad Key', '属性のキーは英小文字・数字・「_」にしてください'],
+    ]);
   });
 });

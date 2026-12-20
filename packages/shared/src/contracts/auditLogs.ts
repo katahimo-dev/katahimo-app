@@ -41,7 +41,7 @@ export const auditLogQuerySchema = z
     limit: z.coerce.number().int().min(1).max(AUDIT_LOG_MAX_PAGE_SIZE).default(50),
   })
   .refine((q) => !q.from || !q.to || q.from <= q.to, {
-    message: '期間の開始日は終了日より前にしてください',
+    error: '期間の開始日は終了日より前にしてください',
     path: ['from'],
   });
 export type AuditLogQuery = z.input<typeof auditLogQuerySchema>;

@@ -41,7 +41,7 @@ export type JsonInput<T> = T extends string
  * 成功の応答。JSON にした値を応答の形(@katahimo/shared のスキーマ)で検証してから返す(サーバー側の
  * 食い違いを画面ではなくここで気づけるようにする。スキーマに無い項目は落ちる)。
  */
-export function jsonOk<S extends z.ZodTypeAny>(
+export function jsonOk<S extends z.ZodType>(
   c: Context,
   schema: S,
   body: JsonInput<z.input<S>>,
@@ -64,7 +64,7 @@ function validationFailed(c: Context, error: z.ZodError) {
 export type Parsed<T> = { ok: true; data: T } | { ok: false; response: Response };
 
 /** JSON ボディを zod スキーマで検証する。失敗時は 400(validation_failed)の応答を返す。 */
-export async function parseJsonBody<S extends z.ZodTypeAny>(
+export async function parseJsonBody<S extends z.ZodType>(
   c: Context,
   schema: S,
 ): Promise<Parsed<z.output<S>>> {
@@ -76,7 +76,7 @@ export async function parseJsonBody<S extends z.ZodTypeAny>(
 }
 
 /** クエリパラメータを zod スキーマで検証する。失敗時は 400(validation_failed)の応答を返す。 */
-export function parseQuery<S extends z.ZodTypeAny>(c: Context, schema: S): Parsed<z.output<S>> {
+export function parseQuery<S extends z.ZodType>(c: Context, schema: S): Parsed<z.output<S>> {
   const parsed = schema.safeParse(c.req.query());
   return parsed.success
     ? { ok: true, data: parsed.data }

@@ -96,7 +96,7 @@ export function sharedEnvProblems(env: SharedEnv): string[] {
 }
 
 /** 環境変数を検証する。問題があれば全てをまとめた例外にする(起動前に落とす)。 */
-export function parseEnvOrThrow<S extends z.ZodTypeAny>(
+export function parseEnvOrThrow<S extends z.ZodType>(
   schema: S,
   source: NodeJS.ProcessEnv,
   combinations: (env: z.output<S>) => string[],

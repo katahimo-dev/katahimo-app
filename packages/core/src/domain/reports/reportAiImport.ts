@@ -555,14 +555,16 @@ interface SafeParser<T> {
     input: unknown,
   ):
     | { success: true; data: T }
-    | { success: false; error: { issues: { message: string; path: (string | number)[] }[] } };
+    | { success: false; error: { issues: readonly { message: string; path: readonly PropertyKey[] }[] } };
 }
 
 function parsed<T>(schema: SafeParser<T>, input: unknown, keyOf: (v: T) => string): Built {
   const result = schema.safeParse(input);
   if (!result.success) {
     const issue = result.error.issues[0];
-    return { error: issue ? `${issue.message}(${issue.path.join('.') || '行'})` : '値が正しくありません' };
+    return {
+      error: issue ? `${issue.message}(${issue.path.map(String).join('.') || '行'})` : '値が正しくありません',
+    };
   }
   return { key: keyOf(result.data), value: result.data };
 }
