@@ -25,7 +25,20 @@ export type ApiError = z.infer<typeof apiErrorSchema>;
  * リソースの識別子(UUID。アプリが UUIDv7 で採番する)。大文字で送られても小文字にそろえる(DB の uuid 型は大文字・
  * 小文字を区別しないが、アプリ側で文字列のまま比べる・ハッシュにする値(領収書の重複判定のキー等)は別の値になるため)。
  */
-export const idSchema = z.string().uuid().toLowerCase();
+export const idSchema = z.uuid().toLowerCase();
+
+/**
+ * キーを検証する record。キーが通らないとき、zod 4 は record 自身の英語のメッセージ(Invalid key in record)を出し、
+ * キーのスキーマのメッセージは中に入るだけなので、キーのスキーマのメッセージをそのまま出す。
+ */
+export function keyedRecord<K extends z.core.$ZodRecordKey, V extends z.core.SomeType>(
+  keySchema: K,
+  valueSchema: V,
+) {
+  return z.record(keySchema, valueSchema, {
+    error: (issue) => (issue.code === 'invalid_key' ? issue.issues[0]?.message : undefined),
+  });
+}
 
 /** 'YYYY-MM-DD' 形式の日付文字列(JST基準の業務日)。 */
 export const businessDateSchema = z
@@ -77,7 +90,7 @@ export function stripControlChars(value: string): string {
 }
 
 /** 自由記述の欄のスキーマ。検証したあとで制御文字(タブ・改行・復帰以外)を取り除く。 */
-export function freeText<T extends z.ZodType<string | null | undefined, z.ZodTypeDef, unknown>>(schema: T) {
+export function freeText<T extends z.ZodType<string | null | undefined>>(schema: T) {
   return schema.transform((value: z.output<T>) =>
     typeof value === 'string' ? (stripControlChars(value) as z.output<T>) : value,
   );

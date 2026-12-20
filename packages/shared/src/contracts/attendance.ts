@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { businessDateSchema, idSchema, stripControlChars, yearMonthSchema } from './common';
+import { businessDateSchema, idSchema, keyedRecord, stripControlChars, yearMonthSchema } from './common';
 
 /**
  * 出勤簿1日分の入力列のキー(出勤簿スプレッドシートの列記号)。
@@ -40,7 +40,7 @@ export type AttendanceColumnKey = (typeof ATTENDANCE_COLUMN_KEYS)[number];
 
 /** セル1つ分の入力値。数値で送られてきても文字列として保存する(GAS版の String() 比較と揃える)。 */
 const cellValueSchema = z
-  .union([z.string().max(2000), z.number().finite()])
+  .union([z.string().max(2000), z.number()])
   .transform((value) => stripControlChars(String(value)));
 
 const rowDataShape = Object.fromEntries(
@@ -173,9 +173,9 @@ export const attendanceMonthSchema = z.object({
    * 会社負担を含む(スタッフへの支払いの額)。companyPaid はうち会社負担、customerBillable はお客様に請求する額。
    */
   receipts: z.object({
-    byDay: z.record(businessDateSchema, z.number()),
+    byDay: keyedRecord(businessDateSchema, z.number()),
     total: z.number(),
-    companyPaidByDay: z.record(businessDateSchema, z.number()),
+    companyPaidByDay: keyedRecord(businessDateSchema, z.number()),
     companyPaid: z.number(),
     customerBillable: z.number(),
   }),
@@ -225,7 +225,7 @@ export const attendanceExportQuerySchema = z
     staffId: targetStaffIdSchema,
   })
   .refine((q) => (q.month === undefined) !== (q.fiscalYear === undefined), {
-    message: '月か年度のどちらか一方を指定してください',
+    error: '月か年度のどちらか一方を指定してください',
     path: ['month'],
   });
 export type AttendanceExportQuery = z.infer<typeof attendanceExportQuerySchema>;

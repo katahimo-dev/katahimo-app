@@ -1,5 +1,10 @@
 import { parseReportAiWorkbook, reportAiMastersToSheets } from '@katahimo/core/domain';
-import type { ReportAiMasterRecords, ReportAiRowMeta, ReportAiRowTable } from '@katahimo/core/ports';
+import type {
+  ReportAiMasterRecords,
+  ReportAiRowMeta,
+  ReportAiRowTable,
+  ReportAiRowTypes,
+} from '@katahimo/core/ports';
 import {
   archiveReportAiRow,
   exportReportAiMasters,
@@ -39,8 +44,11 @@ import { apiError, jsonOk, parseJsonBody, parseQuery, rateLimited } from '../htt
 import type { SessionEnv } from '../session';
 import { actorOf, requireAdmin } from '../session';
 
+/** 行の保存の要求(表ごとのスキーマの出力の共通形)。 */
+type SaveRowRequest = { row: ReportAiRowTypes[ReportAiRowTable]; rowVersion?: number | undefined };
+
 /** URL の :kind → 表と要求のスキーマ。 */
-const ROW_KINDS: Record<ReportAiRowKind, { table: ReportAiRowTable; schema: z.ZodTypeAny }> = {
+const ROW_KINDS: Record<ReportAiRowKind, { table: ReportAiRowTable; schema: z.ZodType<SaveRowRequest> }> = {
   keywords: { table: 'keywords', schema: saveReportKeywordRequestSchema },
   'age-bands': { table: 'ageBands', schema: saveReportAgeBandRequestSchema },
   phrases: { table: 'phrases', schema: saveReportPhraseRequestSchema },

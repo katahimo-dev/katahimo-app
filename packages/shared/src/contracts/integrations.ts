@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { freeText } from './common';
+import { freeText, keyedRecord } from './common';
 
 /**
  * 外部システムからの顧客の受け取り(POST /api/integrations/customers。RESERVA 等との連携の受け口)。
@@ -42,7 +42,7 @@ const addressSchema = z
     lng: z.number().min(-180).max(180).nullish(),
   })
   .refine((a) => (a.lat == null) === (a.lng == null), {
-    message: '緯度と経度は両方指定してください',
+    error: '緯度と経度は両方指定してください',
     path: ['lat'],
   });
 
@@ -55,7 +55,7 @@ const secondaryAddressSchema = addressSchema
     }),
   )
   .refine((a) => !a.validFrom || !a.validTo || a.validFrom <= a.validTo, {
-    message: '住所2の適用終了日は開始日以降にしてください',
+    error: '住所2の適用終了日は開始日以降にしてください',
     path: ['validTo'],
   });
 
@@ -82,7 +82,7 @@ export const integrationCustomerSchema = z.object({
   displayName: optionalText(200),
   familyNameKana: optionalText(100),
   givenNameKana: optionalText(100),
-  email: z.string().trim().email('メールアドレスの形式が正しくありません').max(254).nullish(),
+  email: z.string().trim().pipe(z.email('メールアドレスの形式が正しくありません').max(254)).nullish(),
   phone: optionalText(50),
   memo: optionalText(4000),
   benefitMemberId: optionalText(100),
@@ -93,16 +93,15 @@ export const integrationCustomerSchema = z.object({
   /** 子どもの全員(渡せば全員を置き換える。省けば今のまま)。 */
   recipients: z.array(recipientSchema).max(20, 'お子さまは20人までです').optional(),
   /** 取込元の分類値(会員種別等。個人を特定しない値だけ)。キーは英小文字・数字・「_」。 */
-  attributes: z
-    .record(
-      z.string().regex(/^[a-z][a-z0-9_]{0,49}$/, '属性のキーは英小文字・数字・「_」にしてください'),
-      freeText(z.string().max(200)),
-    )
+  attributes: keyedRecord(
+    z.string().regex(/^[a-z][a-z0-9_]{0,49}$/, '属性のキーは英小文字・数字・「_」にしてください'),
+    freeText(z.string().max(200)),
+  )
     .refine((a) => Object.keys(a).length <= 30, '属性は30項目までです')
     .optional(),
   /** 連携先での登録日時・最終更新日時(ISO 8601、時差つき)。 */
-  externalRegisteredAt: z.string().datetime({ offset: true }).nullish(),
-  externalUpdatedAt: z.string().datetime({ offset: true }).nullish(),
+  externalRegisteredAt: z.iso.datetime({ offset: true }).nullish(),
+  externalUpdatedAt: z.iso.datetime({ offset: true }).nullish(),
 });
 export type IntegrationCustomer = z.output<typeof integrationCustomerSchema>;
 
@@ -123,7 +122,7 @@ export const integrationCustomersRequestSchema = z
     body.customers.forEach((customer, index) => {
       if (seen.has(customer.externalId)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: 'custom',
           message: `同じ顧客IDが2回あります: ${customer.externalId}`,
           path: ['customers', index, 'externalId'],
         });
@@ -137,7 +136,7 @@ export const INTEGRATION_CUSTOMER_OUTCOMES = ['created', 'updated', 'unchanged',
 
 export const integrationCustomersResponseSchema = z.object({
   /** この受け取りの記録(import_runs.id)。 */
-  importRunId: z.string().uuid(),
+  importRunId: z.uuid(),
   counts: z.object({
     created: z.number().int(),
     updated: z.number().int(),
